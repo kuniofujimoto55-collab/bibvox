@@ -1,0 +1,1865 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BibVox">
+<meta name="theme-color" content="#0D1A2B">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;-webkit-text-size-adjust:100%}img{max-width:100%}[hidden]{display:none!important}</style>
+<title>BibVox レース計時</title>
+<meta name="claude:search" content="クロスカントリーやランニング大会のための計時アプリ。キーパッド・音声・カメラでビブ番号を入力し、通過時刻と順位、トップとの差を記録する。スタートリストのPDFやCSVを読み込み、複数のレースを切り替え、レース終了で入力をロックして結果をCSVで書き出せる。RaceSplitterのようなレーススプリッター。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+/* Layout: one-hand field console. Entry deck (bib readout, voice/camera/tap, keypad) on top;
+   log / results / start list / settings below. Tablet: deck left, views right. */
+:root{
+  --snow:#F3F6F9; --panel:#FFFFFF; --ink:#0D1A2B; --muted:#56677B; --line:#D3DCE6;
+  --accent:#E2470E; --accent-ink:#FFFFFF; --ok:#0F7A57; --warn:#A86A00; --fav:#B88A00; --sel:#1F5FBF;
+  --soft:#E7EDF3;
+  --f-num:"Saira Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"Noto Sans JP","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
+  --scale:1;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --snow:#09121D; --panel:#111D2C; --ink:#E8EEF5; --muted:#94A4B6; --line:#24344A;
+  --accent:#FF6A2E; --accent-ink:#1A0A02; --ok:#3CC08F; --warn:#E3A43A; --fav:#E6C24A; --sel:#6FA3FF; --soft:#182638;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --snow:#09121D; --panel:#111D2C; --ink:#E8EEF5; --muted:#94A4B6; --line:#24344A;
+  --accent:#FF6A2E; --accent-ink:#1A0A02; --ok:#3CC08F; --warn:#E3A43A; --fav:#E6C24A; --sel:#6FA3FF; --soft:#182638;
+  color-scheme:dark}
+html,body{background:var(--snow);color:var(--ink)}
+body{font-family:var(--f-body);font-size:calc(15px * var(--scale));line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 32px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--ink)}
+*{box-sizing:border-box}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--sel);outline-offset:2px}
+.num{font-family:var(--f-num);font-variant-numeric:tabular-nums;letter-spacing:.01em}
+#massRun.frozen{text-decoration:underline dotted;text-underline-offset:3px}
+
+/* top bar */
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;margin-inline:calc(-1 * max(16px,env(safe-area-inset-left,0px))) calc(-1 * max(16px,env(safe-area-inset-right,0px)));
+  background:var(--ink);color:var(--snow);
+  padding:8px max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px));
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar .race{font-weight:700;font-size:.95em;min-width:0;flex:1 1 140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  background:transparent;color:inherit;border:1.5px solid color-mix(in srgb,currentColor 35%,transparent);border-radius:6px;padding:6px 8px;max-width:100%}
+.bar .race option,.bar .race optgroup{color:var(--ink);background:var(--panel)}
+.multi{display:grid;gap:8px}
+.multi-row{display:grid;gap:4px;border:1.5px solid var(--line);border-radius:8px;padding:8px 10px}
+.multi-row .impmeta{font-size:.85em}
+.bar .clock{font-family:var(--f-num);font-size:1.6em;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.bar select{background:var(--accent);color:var(--accent-ink);border:0;border-radius:6px;padding:6px 10px;font-weight:700}
+.sample-flag{background:var(--warn);color:#fff;font-size:.75em;font-weight:700;padding:2px 8px;border-radius:99px;letter-spacing:.04em}
+
+.wrap{max-width:1180px;margin:0 auto;display:grid;gap:16px;padding-top:14px}
+@media (min-width:900px){.wrap{grid-template-columns:400px minmax(0,1fr);align-items:start}.deck{position:sticky;top:calc(env(safe-area-inset-top,0px) + 70px)}}
+
+/* entry deck */
+.deck{display:grid;gap:10px}
+.readout{background:var(--panel);border:2px solid var(--ink);border-radius:10px;padding:10px 14px;display:grid;grid-template-columns:1fr auto;align-items:end;gap:4px 12px;min-height:110px}
+.readout .bib{font-family:var(--f-num);font-weight:700;font-size:4.2em;line-height:.9;font-variant-numeric:tabular-nums}
+.readout .bib.empty{color:var(--line)}
+.readout .who{grid-column:1/-1;color:var(--muted);font-size:.9em;min-height:1.5em;overflow-wrap:anywhere}
+.readout .who b{color:var(--ink)}
+.readout .meta{text-align:right;font-size:.75em;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;
+  display:grid;grid-template-columns:auto auto;column-gap:14px;row-gap:2px;align-items:end;justify-items:end}
+.readout .meta .nbgap{grid-column:1/-1}
+.readout .meta .liverank small{font-size:.42em}
+.readout .meta .num{display:block;font-size:1.9em;color:var(--ink);letter-spacing:0}
+.readout .meta .topgap{display:block;margin-top:4px;font-size:1.55em;font-weight:700;letter-spacing:0;text-transform:none;color:var(--accent);font-family:var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap}
+.readout .meta .topgap.ahead{color:var(--ok)}
+.readout .meta .nbgap{display:block;margin-top:2px;font-family:var(--f-num);font-size:1.25em;letter-spacing:0;text-transform:none;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.readout .meta .nbgap b{color:var(--ink);font-weight:600}
+.readout .meta .liverank{display:block;margin-top:4px;font-family:var(--f-num);font-weight:700;font-size:2.1em;letter-spacing:0;text-transform:none;color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+.readout .meta .liverank small{font-family:var(--f-body);font-size:.5em;font-weight:500;color:var(--muted);margin:0 2px}
+.readout .meta .topgap small{font-family:var(--f-body);font-size:.62em;font-weight:500;color:var(--muted);margin-right:3px}
+.editbanner{background:var(--sel);color:#fff;border-radius:8px;padding:8px 12px;display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:.9em}
+.editbanner button{background:#fff;color:#123;border:0;border-radius:6px;padding:4px 10px;font-weight:700}
+
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.mode{border:2px solid var(--ink);background:var(--panel);border-radius:10px;padding:10px 6px;display:grid;justify-items:center;gap:2px;font-weight:700;font-size:.9em}
+.mode svg{width:26px;height:26px}
+.mode small{font-weight:400;color:var(--muted);font-size:.75em}
+.mode[aria-pressed="true"]{background:var(--ink);color:var(--snow)}
+.mode[aria-pressed="true"] small{color:var(--line)}
+.mode.tap{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.mode.tap small{color:inherit;opacity:.85}
+.listening .mode.voice{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 35%,transparent)}}
+@media (prefers-reduced-motion:reduce){.listening .mode.voice{animation:none;outline:3px solid var(--accent)}}
+.heard{font-size:.85em;color:var(--muted);min-height:1.4em;padding-inline:2px;overflow-wrap:anywhere}
+.heard b{color:var(--ink)}
+
+.pending{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pending .lbl{font-size:.75em;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin-right:2px}
+.chip{border:1.5px dashed var(--accent);background:transparent;border-radius:99px;padding:3px 4px 3px 10px;display:inline-flex;gap:6px;align-items:center;font-family:var(--f-num);font-size:1.05em;font-variant-numeric:tabular-nums}
+.chip.sel{background:var(--accent);color:var(--accent-ink);border-style:solid}
+.chip .x{border:0;background:transparent;width:24px;height:24px;border-radius:50%;line-height:1;font-size:1.1em}
+
+.keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.keypad button{background:var(--panel);border:1px solid var(--line);border-radius:10px;height:clamp(52px,9vh,68px);font-family:var(--f-num);font-size:2em;font-weight:600}
+.keypad button:active{background:var(--soft)}
+.keypad .fn{font-family:var(--f-body);font-size:1em;font-weight:700;color:var(--muted)}
+.endbtn{border:2px solid var(--accent);background:transparent;color:var(--accent);border-radius:10px;padding:12px;font-weight:700;font-size:1em;width:100%}
+.endbtn.armed{background:var(--accent);color:var(--accent-ink)}
+.endpanel{border:2px solid var(--ok);background:var(--panel);border-radius:10px;padding:14px;display:grid;gap:10px}
+.endpanel .ttl{font-weight:700;font-size:1.25em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.endpanel .ttl .num{font-size:1.15em;color:var(--ok)}
+.endpanel .stats{color:var(--muted);font-size:.92em}
+.endpanel .stats b{color:var(--ink)}
+.endpanel .row{display:flex;gap:8px;flex-wrap:wrap}
+.endpanel .row .btn{flex:1 1 140px}
+.lastcard{border:2px solid var(--accent);background:var(--panel);border-radius:10px;padding:10px 12px;display:grid;gap:8px;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 14%,transparent)}
+.lastcard.flash{animation:flash .9s ease-out}
+@keyframes flash{0%{background:color-mix(in srgb,var(--accent) 30%,var(--panel))}100%{background:var(--panel)}}
+.lc-head{display:flex;align-items:center;gap:8px;font-size:.78em;color:var(--muted);letter-spacing:.04em}
+.lc-head .x{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:1.3em;line-height:1;width:32px;height:32px;border-radius:50%}
+.lc-main{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:center}
+.lc-bib{font-family:var(--f-num);font-weight:700;font-size:2.6em;line-height:.9;font-variant-numeric:tabular-nums}
+.lc-name{font-weight:700;font-size:1.05em;overflow-wrap:anywhere}
+.lc-name small{display:block;font-weight:400;color:var(--muted);font-size:.78em}
+.lc-rank{text-align:right;font-family:var(--f-num);font-weight:700;font-size:3.2em;line-height:.85;color:var(--accent)}
+.lc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px 10px}
+.lc-grid small{display:block;font-size:.74em;color:var(--muted);line-height:1.2;white-space:nowrap}
+.lc-grid b{display:block;font-family:var(--f-num);font-weight:700;font-size:1.75em;line-height:1.05;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+.lc-grid b.behind{color:var(--accent)}
+.lc-grid b.ahead{color:var(--ok)}
+.lc-grid b.top{color:var(--ok)}
+.lc-rank small{font-size:.45em;color:var(--muted);font-weight:600}
+.lc-stats{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.9em;color:var(--muted)}
+.lc-stats b{font-family:var(--f-num);font-size:1.3em;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.lc-near{width:100%;border-collapse:collapse;font-size:.88em}
+.lc-near td{padding:4px 4px;border-top:1px solid var(--soft);white-space:nowrap}
+.lc-near td.nm{white-space:normal;overflow-wrap:anywhere;width:100%}
+.lc-near tr.me td{background:color-mix(in srgb,var(--accent) 14%,transparent);font-weight:700}
+.lc-near .n{text-align:right;font-family:var(--f-num);font-variant-numeric:tabular-nums}
+tr.justnow td{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+tr.justnow td:first-child{box-shadow:inset 4px 0 0 var(--accent)}
+@media (prefers-reduced-motion:reduce){.lastcard.flash{animation:none}}
+.deck.has-last .readout{min-height:0;padding:6px 12px}
+.deck.has-last .readout .bib{font-size:3em}
+.deck.has-last .lc-near{display:none}
+@media (min-height:820px),(min-width:900px){.deck.has-last .lc-near{display:table}}
+.lastcard.look{border-color:var(--sel);box-shadow:0 0 0 4px color-mix(in srgb,var(--sel) 14%,transparent)}
+.lastcard.look .lc-rank{color:var(--sel)}
+.lookbtn{border:1.5px solid var(--sel);background:transparent;color:var(--sel);border-radius:10px;padding:10px;font-weight:700;width:100%}
+.lookbtn:disabled{opacity:.4}
+.lk-tbl{width:100%;border-collapse:collapse;font-size:.88em}
+.lk-tbl th{font-size:.72em;padding:4px;border-bottom:1px solid var(--line)}
+.lk-tbl td{padding:6px 4px;border-bottom:1px solid var(--soft);white-space:nowrap;font-family:var(--f-num);font-variant-numeric:tabular-nums}
+.lk-tbl td:first-child{font-family:var(--f-body);white-space:normal}
+.lk-tbl td small{font-family:var(--f-body);color:var(--muted);font-size:.8em;margin-right:2px}
+.lk-tbl .rk{font-weight:700;font-size:1.25em;color:var(--sel)}
+[data-look]{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.deck.finished .modes,.deck.finished .heard,.deck.finished .cam,.deck.finished .pending,.deck.finished .keypad,.deck.finished .endbtn,.deck.finished .lookbtn,.deck.finished .readout{display:none}
+.keypad .go{background:var(--ink);color:var(--snow);border-color:var(--ink);font-family:var(--f-body);font-size:1.05em;font-weight:700}
+
+/* camera */
+.cam{background:var(--panel);border:2px solid var(--ink);border-radius:10px;overflow:hidden;display:grid}
+.cam .stage{position:relative;background:#000;aspect-ratio:4/3;max-width:100%}
+.cam video,.cam canvas.shot{width:100%;height:100%;object-fit:cover;display:block}
+.cam .guide{position:absolute;left:15%;right:15%;top:28%;bottom:28%;border:3px solid var(--accent);border-radius:8px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.cam .guide span{position:absolute;top:-1.7em;left:0;color:#fff;font-size:.8em;font-weight:700;text-shadow:0 1px 2px #000}
+.cam .ctrl{display:flex;gap:8px;padding:10px;flex-wrap:wrap;align-items:center}
+.cam .shutter{flex:1 1 160px;background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:12px;font-weight:700;font-size:1.05em}
+.cam .ghost{background:transparent;border:1.5px solid var(--line);border-radius:8px;padding:10px 12px}
+.cam .status{padding:0 10px;font-size:.85em;color:var(--muted);min-height:1.3em}
+.cands{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 10px}
+.cands button{border:2px solid var(--ink);background:var(--panel);border-radius:8px;padding:6px 12px;display:grid;justify-items:start;line-height:1.15}
+.cands button .num{font-size:1.8em;font-weight:700}
+.cands button small{color:var(--muted);font-size:.75em}
+.cands button.known{border-color:var(--ok)}
+
+/* views */
+.views{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0}
+.tabs{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{flex:1 0 auto;border:0;background:transparent;padding:12px 14px;font-weight:700;color:var(--muted);border-bottom:3px solid transparent}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.pane{padding:12px 14px;min-width:0}
+.pane h3{font-size:.78em;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px;font-weight:700}
+.pane h3:first-child{margin-top:2px}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92em}
+th{font-size:.72em;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);text-align:left;font-weight:700;padding:6px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:7px 6px;border-bottom:1px solid var(--soft);vertical-align:middle}
+td.n,th.n{text-align:right}
+td .num{font-size:1.2em}
+.bibcell{font-family:var(--f-num);font-weight:700;font-size:1.3em;font-variant-numeric:tabular-nums}
+.rank{font-family:var(--f-num);font-weight:700;font-size:1.25em;color:var(--muted)}
+.logtbl .rank,.restbl td.rank{font-size:1.7em;color:var(--ink)}
+.logtbl td.n,.restbl td.n{font-size:1.15em}
+.logtbl td.n.num,.restbl td.n.num{font-family:var(--f-num);font-weight:600}
+.logtbl td.gap{color:var(--ink)}
+tr.lead .rank{color:var(--accent)}
+.behind{color:var(--muted)}
+.star{border:0;background:transparent;font-size:1.25em;line-height:1;color:var(--line);padding:2px 4px}
+.star.on{color:var(--fav)}
+.tag{display:inline-block;font-size:.7em;font-weight:700;padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--muted);letter-spacing:.03em;white-space:nowrap}
+.tag.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.tag.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.rowbtn{border:1px solid var(--line);background:transparent;border-radius:6px;padding:3px 8px;font-size:.8em;white-space:nowrap}
+.rowbtn.danger{border-color:var(--accent);color:var(--accent)}
+.muted{color:var(--muted)}
+.spy{display:grid;gap:6px;margin-bottom:6px}
+.spycard{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;border:1.5px solid var(--fav);border-radius:8px;padding:8px 10px}
+.spycard .bibcell{font-size:1.6em}
+.spycard .name{font-weight:700;min-width:0;overflow-wrap:anywhere}
+.spycard .splits{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.85em;color:var(--muted)}
+.spycard .splits b{color:var(--ink);font-family:var(--f-num);font-size:1.15em;font-weight:600}
+.seg{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.seg button{border:1.5px solid var(--line);background:transparent;border-radius:99px;padding:4px 12px;font-weight:700;font-size:.88em}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--snow);border-color:var(--ink)}
+.search{width:100%;border:1.5px solid var(--line);background:var(--snow);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.form{display:grid;gap:10px}
+.field{display:grid;gap:4px}
+.field label{font-size:.8em;font-weight:700;color:var(--muted)}
+.field input,.field select,.field textarea,td input{border:1.5px solid var(--line);background:var(--snow);border-radius:6px;padding:7px 9px;width:100%;min-width:0}
+td input{padding:5px 6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.row>.field{flex:1 1 140px}
+.btn{border:1.5px solid var(--ink);background:var(--panel);border-radius:8px;padding:8px 14px;font-weight:700}
+.btn.primary{background:var(--ink);color:var(--snow)}
+.btn.danger{border-color:var(--accent);color:var(--accent)}
+.btn.armed{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.note{font-size:.85em;color:var(--muted);max-width:65ch}
+textarea{resize:vertical}
+.logtbl th,.logtbl td,.restbl th,.restbl td{white-space:nowrap}
+.restbl td .club{max-width:12em;overflow:hidden;text-overflow:ellipsis}
+.logtbl td.nm{max-width:11em;overflow:hidden;text-overflow:ellipsis}
+.logtbl td.gap{color:var(--muted)}
+.logtbl td.gap small{font-family:var(--f-body);font-size:.78em;margin-right:2px}
+.logtbl tr.lead .rank{color:var(--accent)}
+.fisbox{border:1.5px solid var(--sel);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:.88em;line-height:1.6}
+.fisbox .num{font-family:var(--f-num);font-size:1.2em}
+.restbl td.fispts{font-weight:700}
+.restbl td:nth-child(4){max-width:10em;overflow:hidden;text-overflow:ellipsis}
+.restbl td:nth-child(4) .club{max-width:none}
+.fisset{border:1.5px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:8px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:700}
+.chk input{width:20px;height:20px}
+.manual{display:flex;flex-wrap:wrap;gap:8px;align-items:end;border:1.5px solid var(--line);border-radius:10px;padding:10px}
+.newrace{border:2px solid var(--sel);border-radius:10px;padding:12px;display:grid;gap:10px;margin-top:8px}
+.club{font-size:.78em;color:var(--muted);line-height:1.3}
+.importcard{border:2px solid var(--accent);border-radius:10px;padding:12px;margin:10px 0 4px;display:grid;gap:10px;min-width:0}
+.impmeta{font-size:.9em;color:var(--muted)}.impmeta b{color:var(--ink);font-size:1.1em}
+.races{display:grid;gap:6px}
+.race-row{display:flex;gap:8px;align-items:center;border:1.5px solid var(--line);border-radius:8px;padding:8px 10px}
+.race-row.cur{border-color:var(--ok)}
+.rr-main{flex:1 1 auto;min-width:0;display:grid;overflow-wrap:anywhere}.rr-main .muted{font-size:.85em}
+details summary{list-style-position:outside}
+.empty{padding:20px 4px;color:var(--muted);text-align:center;font-size:.92em}
+
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:20;background:var(--ink);color:var(--snow);padding:10px 16px;border-radius:10px;font-weight:500;max-width:min(92vw,520px);box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:.95em}
+.toast.warn{background:var(--warn);color:#fff}
+.toast{pointer-events:none}
+/* Readout: the number being typed on top, then a row of large live figures (rank now, gap to leader, gaps to the places either side) */
+.readout{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.readout .meta{display:contents}
+.readout .bib{grid-column:1/4;grid-row:1}
+.readout .who{grid-column:1/-1;grid-row:3}
+.readout .bib{grid-column:1/3}
+.readout .meta .mcell{grid-column:3/5;grid-row:1;justify-self:end;display:flex;gap:5px;align-items:baseline;white-space:nowrap;font-size:.8em;letter-spacing:0;text-transform:none;color:var(--muted)}
+.readout .meta .mcell .num{display:inline;font-size:1.5em;color:var(--muted);font-weight:500}
+.readout .meta .liverank,.readout .meta .topgap,.readout .meta .nb{display:block;margin:0;font-size:1em;text-align:left;min-width:0;letter-spacing:0;text-transform:none;font-family:var(--f-body);color:var(--muted);white-space:nowrap}
+.readout .meta .liverank{grid-column:1;grid-row:2}
+.readout .meta .topgap{grid-column:2;grid-row:2}
+.readout .meta .nbgap{display:contents}
+.readout .meta .nb:nth-child(1){grid-column:3;grid-row:2}
+.readout .meta .nb:nth-child(2){grid-column:4;grid-row:2}
+.readout .meta small{display:block;font-size:.72em;font-weight:500;color:var(--muted);margin:0;line-height:1.2;overflow:hidden;text-overflow:ellipsis}
+.readout .meta .liverank b,.readout .meta .topgap b,.readout .meta .nb b{display:block;font-family:var(--f-num);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;font-size:clamp(20px,6.4vw,30px);color:var(--ink)}
+.readout .meta .liverank b{font-size:clamp(28px,9vw,40px);color:var(--ink)}
+.readout .meta .liverank b i{font-style:normal;font-size:.45em;color:var(--muted);font-weight:600;margin-left:1px}
+.readout .meta .topgap b,.readout .meta .nb b.behind{color:var(--accent)}
+.readout .meta .topgap.ahead b,.readout .meta .nb b.ahead{color:var(--ok)}
+.lc-grid b.time{font-size:clamp(13px,3.8vw,17px);color:var(--muted);font-weight:600;padding-top:4px}
+@media (max-width:899px) and (max-height:600px){
+  .keypad button{height:40px}
+  .readout .bib{font-size:2.4em}
+  .deck.has-last .readout .bib{font-size:2em}
+  .modes .mode{padding:5px 4px}
+}
+/* Phone: everything needed while timing (header, recorded athlete, number, modes, keypad) fits one screen */
+@media (max-width:899px){
+  .bar{flex-wrap:nowrap;gap:6px;padding-top:6px;padding-bottom:6px}
+  .bar .race{flex:1 1 auto;font-size:.82em;padding:5px 6px}
+  .bar .clock{font-size:1.2em}
+  .bar #pointSel{padding:5px 6px;font-size:.8em;max-width:28vw;text-overflow:ellipsis}
+  .sample-flag{display:none}
+  .wrap{padding-top:8px;gap:10px}
+  .deck{gap:6px}
+  .readout{min-height:0;padding:6px 10px;gap:2px 10px}
+  .readout .bib{font-size:3em}
+  .readout .who{font-size:.82em;min-height:0}
+  .readout .meta .num{font-size:1.45em}
+  .readout .meta{column-gap:10px}
+  .readout .meta .liverank{font-size:2.5em;margin-top:0;line-height:1}
+  .readout .meta .topgap{font-size:1.4em;margin-top:0}
+  .readout .meta .nbgap{font-size:1.15em}
+  .deck.has-last .readout .bib{font-size:2.4em}
+  .modes{gap:6px}
+  .mode{display:flex;justify-content:center;align-items:center;gap:6px;padding:7px 4px;font-size:.88em}
+  .mode svg{width:20px;height:20px}
+  .mode small{display:none}
+  .heard{min-height:0;font-size:.8em}
+  .heard:empty{display:none}
+  .keypad{gap:5px}
+  .keypad button{height:clamp(44px,7vh,58px);font-size:1.65em}
+  .keypad .fn,.keypad .go{font-size:.95em}
+  .cam .stage{aspect-ratio:16/9;max-height:30vh;width:100%}
+  .lastcard{padding:6px 10px;gap:3px}
+  .lc-head{font-size:.7em}
+  .lc-head .x{width:28px;height:28px;font-size:1.1em}
+  .lc-main{gap:0 10px}
+  .lc-bib{font-size:1.9em}
+  .lc-rank{font-size:2.6em}
+  .lc-grid{gap:2px 6px;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+  .lc-grid b{font-size:clamp(15px,5.3vw,24px)}
+  .lc-grid small{font-size:.68em}
+  .readout .mcell{display:flex;gap:5px;align-items:baseline;justify-content:flex-end}
+  .readout .mcell .num{display:inline}
+  .lc-name{font-size:.92em}
+  .lc-name small{font-size:.75em}
+  .lc-stats{gap:0 12px;font-size:.8em}
+  .lc-stats b{font-size:1.12em}
+  .deck.has-last .lc-near,.lc-near{display:none!important}
+  .lookbtn,.endbtn{padding:8px;font-size:.9em}
+  .lk-tbl{font-size:.8em}
+  .lc-grid div{min-width:0}
+  .toast{top:calc(4px + env(safe-area-inset-top,0px));bottom:auto;font-size:.85em;padding:8px 12px;width:max-content;max-width:calc(100vw - 24px)}
+}
+/* Keep the readout the same height while a number is typed, so the keypad under it never moves:
+   the row of live figures keeps its space even when empty, and the name line stays one line. */
+.readout{grid-template-rows:auto calc(clamp(28px,9vw,40px) * 1.05 + 1.3em) 1.5em}
+.readout .who .tag{line-height:1.2;vertical-align:baseline}
+.readout .who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em!important}
+.readout .bib{white-space:nowrap;overflow-wrap:normal;word-break:keep-all;height:.9em;padding:0;text-align:left}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <select class="race" id="raceSel" aria-label="レースの切り替え"></select>
+  <span class="sample-flag" id="sampleFlag" hidden>サンプル</span>
+  <div class="clock" id="clock" aria-label="現在時刻">--:--:--</div>
+  <label class="sr" style="display:contents"><span hidden>計測ポイント</span>
+    <select id="pointSel" aria-label="計測ポイント"></select></label>
+</header>
+
+<div class="wrap">
+  <section class="deck" id="deck" aria-label="入力">
+    <div id="editBanner" class="editbanner" hidden></div>
+    <div id="endPanel" class="endpanel" hidden></div>
+    <div id="lookCard" class="lastcard look" hidden aria-live="polite"></div>
+    <div id="lastCard" class="lastcard" hidden aria-live="polite"></div>
+    <div class="readout" aria-live="polite">
+      <div class="bib num empty" id="bibOut">000</div>
+      <div class="meta"><div class="mcell">経過<span class="num" id="massRun">—</span></div><span class="liverank" id="liveRank" hidden></span><span class="topgap" id="topGap" hidden></span><span class="nbgap" id="nbGap" hidden></span></div>
+      <div class="who" id="whoOut">ビブ番号を入力・発声・撮影</div>
+    </div>
+
+    <div class="modes">
+      <button class="mode voice" id="btnVoice" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        音声<small id="voiceSub">押して開始</small></button>
+      <button class="mode" id="btnCam" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        カメラ<small>ビブを読取</small></button>
+      <button class="mode tap" id="btnTap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 13V9M9 2h6"/></svg>
+        タイム<small>番号は後で</small></button>
+    </div>
+    <div class="heard" id="heard"></div>
+
+    <div class="cam" id="camPanel" hidden>
+      <div class="stage" id="camStage">
+        <video id="video" playsinline muted></video>
+        <canvas class="shot" id="shot" hidden></canvas>
+        <div class="guide" id="guide"><span>ビブを枠に入れる</span></div>
+      </div>
+      <div class="ctrl">
+        <button class="shutter" id="btnShoot">撮影して読み取る</button>
+        <button class="ghost" id="btnPhoto">写真から</button>
+        <button class="ghost" id="btnCamClose">閉じる</button>
+        <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+      </div>
+      <div class="status" id="camStatus"></div>
+      <div class="cands" id="cands"></div>
+    </div>
+
+    <div class="pending" id="pending"></div>
+
+    <div class="keypad" id="keypad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="del" class="fn">消す</button><button data-k="0">0</button><button data-k="ok" class="go">記録</button>
+    </div>
+    <button class="lookbtn" id="btnLook" disabled>入力した番号の結果を呼び出す</button>
+    <button class="endbtn" id="btnEnd">レース終了</button>
+  </section>
+
+  <section class="views">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="log" aria-selected="true">記録</button>
+      <button role="tab" data-tab="res" aria-selected="false">結果</button>
+      <button role="tab" data-tab="start" aria-selected="false">スタートリスト</button>
+      <button role="tab" data-tab="set" aria-selected="false">設定</button>
+    </div>
+    <div class="pane" id="pane"></div>
+  </section>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(() => {
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY = "bibvox.v1";
+const pad = (n, w=2) => String(n).padStart(w, "0");
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+/* ---------- state ---------- */
+/* Several races live side by side: DB = {cur, races:{id: race}}. The old single-race key (v1) is migrated once. */
+const KEY2 = "bibvox.v2";
+const PREF_KEYS = ["scale","keyTime","voiceLang","latency","autoCam"];
+function loadDB(){
+  try { const d = JSON.parse(localStorage.getItem(KEY2)); if (d && d.races && d.races[d.cur]) return d; } catch(e){}
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.athletes){ const id = uid(); s.id = id; s.created = s.created || Date.now(); return {cur:id, races:{[id]:s}}; } } catch(e){}
+  return null;
+}
+function save(){ try { DB.races[DB.cur] = S; localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){ toast("端末に保存できませんでした(空き容量やプライベートブラウズを確認)","warn"); } }
+function blankRace(name, from){
+  const r = {id:uid(), created:Date.now(), sample:false, name:name||"新しいレース", date:"", venue:"", startType:"interval", massStart:null, firstStart:"", interval:30,
+    splits:["フィニッシュ"], point:0, athletes:[], records:[], favs:[]};
+  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true}[k]);
+  return r;
+}
+function raceStartSec(r){
+  if (r.startType === "mass" && r.massStart){ const d = new Date(r.massStart); return d.getHours()*3600 + d.getMinutes()*60 + d.getSeconds(); }
+  const v = r.athletes.map(a => parseHMS(a.start)).filter(x => x != null);
+  return v.length ? Math.min(...v) : parseHMS(r.firstStart);
+}
+function sortedRaces(){
+  return Object.values(DB.races).sort((a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (raceStartSec(a) ?? 1e9) - (raceStartSec(b) ?? 1e9) || (a.created||0) - (b.created||0));
+}
+function raceTime(r){ const s = raceStartSec(r); return s == null ? "" : secToHMS(s).slice(0,5); }
+function shortName(n){ return String(n||"").replace(/\s*Individual Start\s*/i," ").replace(/\s+/g," ").trim(); }
+function makeRace(P, name, list){
+  const r = blankRace(name, S); r.date = P.date || ""; r.venue = P.venue || ""; r.athletes = list; r.startType = P.startType;
+  r.firstStart = P.firstStart || ""; r.interval = P.interval || 30;
+  if (P.startType === "mass" && P.firstStart){ const d = P.date ? new Date(P.date + "T00:00:00") : new Date(); d.setHours(0,0,0,0); r.massStart = d.getTime() + parseHMS(P.firstStart)*1000; }
+  return r;
+}
+function showBelowBar(el){
+  requestAnimationFrame(() => {
+    if (!el || el.hidden) return;
+    const bar = document.querySelector(".bar").getBoundingClientRect().bottom, top = el.getBoundingClientRect().top;
+    if (top < bar + 4) window.scrollBy({top: top - bar - 6, behavior: "smooth"});
+  });
+}
+function nmOf(a){ return a ? (a.ja || a.name || "名前未入力") : "名前未入力"; }
+
+/* FIS cross-country points (Rules for FIS Cross-Country Points, 2025/26 edition):
+   race points P = (Tx / To - 1) x F, rounded to 2 decimals
+   penalty = FIS points of the top five finishers, best and worst dropped, other three summed / 3.5
+   (missing or above-maximum points count as the maximum 999), never below the category minimum, never above 700 */
+const FIS_CATS = {
+  senior:{label:"FISレース(シニア)", min:20}, junior:{label:"FISレース(ジュニア)", min:35},
+  coc:{label:"コンチネンタルカップ(シニア)", min:20}, cocj:{label:"コンチネンタルカップ(ジュニア)", min:35},
+  u23:{label:"U23世界選手権", min:25}, jwsc:{label:"ジュニア世界選手権", min:35}, wc:{label:"W杯・世界選手権・五輪(ペナルティ0)", min:0, fixed:true}
+};
+const r2 = v => Math.round(v * 100 + 1e-9) / 100;
+function fisF(){ return +S.fisF || (S.startType === "mass" ? 1400 : 800); }
+function fisFinal(){ return {split: S.splits.length - 1, lap: Math.max(1, S.laps || 1)}; }
+function fisCalc(){
+  if (!S.fisRace) return null;
+  const {split, lap} = fisFinal(), fin = resultsFor(split, lap).filter(x => x.el != null);
+  if (!fin.length) return null;
+  const sec = x => Math.round(x.el / 100) / 10, To = sec(fin[0]), F = fisF(), cat = FIS_CATS[S.fisCat] || FIS_CATS.senior;
+  const top = fin.slice(0, 5).map(x => { const v = parseFloat(String(x.a?.fis ?? "").replace(",", ".")); return isFinite(v) && v >= 0 && v <= 999 ? v : 999; });
+  while (top.length < 5) top.push(999);
+  const mid = [...top].sort((a,b) => a - b).slice(1, 4);
+  const calc = r2(mid.reduce((a,b) => a + b, 0) / 3.5);
+  const pen = cat.fixed ? 0 : Math.min(700, Math.max(cat.min, calc));
+  const map = new Map();
+  fin.forEach(x => { const rp = r2((sec(x) / To - 1) * F); map.set(x.bib, {rp, pts: r2(rp + pen)}); });
+  return {map, pen, calc, mid, top, F, cat, final: fin.length >= S.athletes.length};
+}
+function ownPts(a){ const v = parseFloat(String(a?.fis ?? "").replace(",", ".")); return isFinite(v) && v >= 0 && v < 999 ? v : NaN; }   // 9999.99 on a start list = no points
+function fisUrl(a){ return a && /^\d{5,8}$/.test(String(a.code || "")) ? `https://www.fis-ski.com/DB/general/athlete-biography.html?sectorcode=CC&fiscode=${a.code}` : ""; }
+
+/* Japanese names: one dictionary on this device, matched by FIS code or by the romanised name in any word order */
+function jaKey(n){ return String(n || "").normalize("NFKC").toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean).sort().join(" "); }
+function parseJaDict(text){
+  const out = {}; let n = 0;
+  String(text || "").split(/\r?\n/).forEach(line => {
+    const t = line.normalize("NFKC");
+    const ja = (t.match(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff々〆ヶ][\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff々〆ヶー・ ]*/) || [""])[0].trim();
+    const latin = jaKey(t.replace(/[^A-Za-z\s]/g, " ")), code = (t.match(/\b\d{7}\b/) || [""])[0];
+    if (!ja || (!latin && !code)) return;
+    if (latin) out[latin] = ja; if (code) out["#" + code] = ja; n++;
+  });
+  return {dict: out, n};
+}
+function applyJa(list){
+  const d = DB.ja || {}; let n = 0;
+  (list || S.athletes).forEach(a => { if (a.ja) return; const j = d["#" + a.code] || d[jaKey(a.name)]; if (j){ a.ja = j; n++; } });
+  return n;
+}
+/* "1-50, 101-120, 7" -> ["1",...,"50","101",...,"120","7"] */
+function parseBibList(str){
+  const out = [], seen = new Set();
+  String(str || "").normalize("NFKC").split(/[,、\s]+/).filter(Boolean).forEach(tok => {
+    const m = tok.match(/^(\d+)(?:[-~〜ー―]+(\d+))?$/); if (!m) return;
+    let a = +m[1], b = m[2] != null ? +m[2] : a; if (a > b) [a, b] = [b, a];
+    for (let n = a; n <= b && out.length < 2000; n++){ const k = String(n); if (!seen.has(k)){ seen.add(k); out.push(k); } }
+  });
+  return out;
+}
+function todayStr(){ const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+function nextEntry(){   // what the manual-entry form proposes next: bib and start time
+  const bib = String(S.athletes.reduce((m,a) => Math.max(m, +a.bib||0), 0) + 1);
+  const st = S.athletes.map(a => parseHMS(a.start)).filter(v => v != null);
+  const iv = +S.interval || 30;
+  const start = st.length ? secToHMS(Math.max(...st) + iv) : (S.firstStart || "10:00:00");
+  return {bib, start};
+}
+function addRace(r){ DB.races[r.id] = r; DB.cur = r.id; S = r; resetUI(); save(); }
+function switchRace(id){ if (!DB.races[id]) return; save(); DB.cur = id; S = DB.races[id]; resetUI(); save(); renderAll(); }
+function resetUI(){ buf = ""; bufT = null; editId = null; targetId = null; resSplit = null; query = ""; armed = null; }
+
+function hms(ms){ const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+function hmsT(ms){ const d = new Date(ms); return `${hms(ms)}.${Math.floor(d.getMilliseconds()/100)}`; }
+function fmtEl(ms){
+  if (ms == null || isNaN(ms)) return "—";
+  const neg = ms < 0; ms = Math.abs(ms);
+  const t = Math.floor(ms/100), ds = t % 10, s = Math.floor(t/10) % 60, m = Math.floor(t/600) % 60, h = Math.floor(t/36000);
+  return (neg?"-":"") + (h ? `${h}:${pad(m)}:${pad(s)}.${ds}` : `${m}:${pad(s)}.${ds}`);
+}
+function parseHMS(str){ const m = String(str||"").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/); if(!m) return null; return (+m[1])*3600 + (+m[2])*60 + (+(m[3]||0)); }
+function secToHMS(sec){ sec = ((sec % 86400) + 86400) % 86400; return `${pad(Math.floor(sec/3600))}:${pad(Math.floor(sec/60)%60)}:${pad(sec%60)}`; }
+function startEpoch(a, refTs){
+  if (S.startType === "mass") return S.massStart ?? null;
+  const sec = parseHMS(a?.start); if (sec == null) return null;
+  const d = new Date(refTs); d.setHours(0,0,0,0); return d.getTime() + sec*1000;
+}
+
+function sampleState(){
+  const now = Date.now();
+  const first = Math.floor((now - 34*60000) / 60000) * 60000;
+  const names = [["1","佐藤 颯太","M20"],["2","鈴木 陽菜","W20"],["3","高橋 蓮","M20"],["4","田中 美咲","W20"],["5","伊藤 湊","M40"],["6","渡辺 結衣","W20"],["7","山本 大和","M20"],["8","中村 楓","W40"],["9","小林 悠真","M20"],["10","加藤 葵","W20"],["11","吉田 樹","M40"],["12","山口 凛","W20"]];
+  const athletes = names.map(([bib,name,cat],i) => ({bib, name, cat, start: hms(first + i*30000)}));
+  const mid = [842,901,866,955,912,1004,879,0,931,0,968,0];   // seconds to 5km (0 = not yet)
+  const fin = [1688,1802,1741,0,1830,0,0,0,0,0,0,0];
+  const records = [];
+  athletes.forEach((a,i) => {
+    const st = first + i*30000;
+    if (mid[i]) records.push({id:uid(), t: st + mid[i]*1000 + (i*137)%1000, bib:a.bib, split:0, src: ["key","voice","cam"][i%3]});
+    if (fin[i]) records.push({id:uid(), t: st + fin[i]*1000 + (i*271)%1000, bib:a.bib, split:1, src: ["voice","cam","key"][i%3]});
+  });
+  records.push({id:uid(), t: now - 41000, bib:null, split:0, src:"tap"});
+  records.sort((a,b) => a.t - b.t);
+  return {
+    id:uid(), created:now, date:"",
+    sample:true, name:"秋季クロスカントリー 10km(インターバル 30秒)",
+    startType:"interval", massStart:null, splits:["中間 5km","フィニッシュ"], point:0,
+    athletes, records, favs:["3","6"], scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true
+  };
+}
+/* ---------- ui state ---------- */
+let buf = "", bufT = null, editId = null, targetId = null, tab = "log", resSplit = null, resLap = null, query = "";
+let jaText = "", recText = "", mergePrev = null;
+let lastClub = "", lastCat = "", newForm = false, bbText = "", onlyBlank = false;
+let armed = null, bulkText = "", importPrev = null, favCat = "JPN";
+
+let DB = loadDB();
+if (!DB){ const s = sampleState(); DB = {cur:s.id, races:{[s.id]:s}}; }
+let S = DB.races[DB.cur];
+if (!S.id){ S.id = DB.cur; }
+
+/* ---------- helpers ---------- */
+const athleteOf = bib => S.athletes.find(a => a.bib === String(bib));
+let toastTimer;
+function toast(msg, kind){
+  const el = $("#toast"); el.textContent = msg; el.className = "toast" + (kind ? " "+kind : ""); el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 2600);
+}
+function buzz(p){ try { navigator.vibrate && navigator.vibrate(p); } catch(e){} }
+function pendingList(){ return S.records.filter(r => r.bib == null && r.split === S.point).sort((a,b)=>a.t-b.t); }
+
+/* ---------- core: commit a bib ---------- */
+function locked(){ if (!S.finished) return false; toast("レースは終了しています。入力するには「再開する」を押してください","warn"); return true; }
+function commitBib(bib, t, src){
+  if (locked()) return;
+  bib = String(parseInt(bib, 10));
+  if (!bib || bib === "NaN") return;
+  let rec, how;
+  if (editId){
+    rec = S.records.find(r => r.id === editId);
+    if (rec){ const old = rec.bib; rec.bib = bib; how = `#${old ?? "?"} → ${bib} に修正(時刻はそのまま)`; }
+    editId = null;
+  } else {
+    const pend = pendingList();
+    rec = (targetId && pend.find(r => r.id === targetId)) || pend[0];
+    if (rec){ rec.bib = bib; rec.src = rec.src + "+" + src; how = `${bib} を ${hmsT(rec.t)} のタイムに割当`; }
+    else { rec = {id:uid(), t, bib, split:S.point, src}; S.records.push(rec); }
+    targetId = null;
+  }
+  const a = athleteOf(bib);
+  const el = a ? fmtEl(rec.t - startEpoch(a, rec.t)) : "";
+  const lap = lapMap().get(rec.id) || 1;
+  const prev = S.records.filter(r => r.bib === bib && r.split === rec.split && r.id !== rec.id && r.t <= rec.t).sort((p,q) => q.t - p.t)[0];
+  if (!a) toast(`${bib} はスタートリストにありません(記録は保存)`, "warn");
+  else if (prev && rec.t - prev.t < 20000) toast(`${bib} ${nmOf(a)}:前の通過から ${((rec.t - prev.t)/1000).toFixed(1)} 秒です。二重押しなら記録タブで削除してください`, "warn");
+  else if ((S.laps || 1) > 1 && lap > S.laps) toast(`${bib} ${nmOf(a)}:予定の ${S.laps} 周を超えています(${lap}周目として記録)`, "warn");
+  else {
+    const g = standings(rec.split).get(rec.id);
+    const pos = g ? (g.rank === 1 ? ` 1位` : ` ${g.rank}位 +${fmtEl(g.top)}`) : "";
+    const ln = lapsOn() || distKm(rec.split, lap) != null ? pointLabel(rec.split, lap) : "", lt = g && lap > 1 && g.lapTime != null ? ` ラップ ${fmtEl(g.lapTime)}` : "";
+    toast((how ? how + " ・ " : `${bib} ${nmOf(a)}  ${el}`) + (ln ? ` ${ln}` : "") + pos + lt);
+  }
+  buzz(40);
+  S.lastRec = rec.id; flashLast = true;
+  save(); renderAll(); showBelowBar($("#lastCard"));
+}
+function tapTime(){
+  if (locked()) return;
+  S.records.push({id:uid(), t:Date.now(), bib:null, split:S.point, src:"tap"});
+  buzz([20,30,20]); save(); renderAll();
+}
+function undoLast(){
+  if (locked()) return;
+  const r = [...S.records].sort((a,b)=>b.t-a.t).find(r => r.split === S.point);
+  if (!r) return;
+  S.records = S.records.filter(x => x !== r); save(); renderAll();
+  toast(`取り消し:${r.bib ?? "番号なし"} ${hmsT(r.t)}`);
+}
+
+/* ---------- keypad ---------- */
+function keyIn(k){
+  if (S.finished){ locked(); return; }
+  if (k === "del"){ buf = buf.slice(0,-1); if(!buf) bufT=null; }
+  else if (k === "ok"){ if (buf){ commitBib(buf, S.keyTime==="first" && bufT ? bufT : Date.now(), "key"); } buf=""; bufT=null; }
+  else if (buf.length < 5){ if(!buf) bufT = Date.now(); buf += k; }
+  renderReadout();
+}
+$("#keypad").addEventListener("click", e => { const b = e.target.closest("button"); if (b) keyIn(b.dataset.k); });
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input,textarea,select")) return;
+  if (/^\d$/.test(e.key)) keyIn(e.key);
+  else if (e.key === "Enter") keyIn("ok");
+  else if (e.key === "Backspace") keyIn("del");
+  else if (e.key === " ") { e.preventDefault(); tapTime(); }
+});
+$("#btnTap").addEventListener("click", tapTime);
+
+/* ---------- finish / resume ---------- */
+let wake = null, endArmTimer;
+function lockScreen(){ try { navigator.wakeLock?.request("screen").then(w => { wake = w; }).catch(() => {}); } catch(e){} }
+function unlockScreen(){ try { wake && wake.release(); } catch(e){} wake = null; }
+function finishRace(){
+  stopVoice(); if (!$("#camPanel").hidden) closeCam();
+  buf = ""; bufT = null; editId = null; targetId = null; armed = null;
+  S.finished = Date.now(); save(); unlockScreen();
+  tab = "res"; renderAll(); window.scrollTo({top:0, behavior:"smooth"});
+  toast("レースを終了しました。結果を保存してください");
+}
+function resumeRace(){ delete S.finished; save(); lockScreen(); tab = "log"; renderAll(); toast("レースを再開しました。入力できます"); }
+$("#btnEnd").addEventListener("click", () => {
+  const b = $("#btnEnd");
+  if (b.classList.contains("armed")){ clearTimeout(endArmTimer); b.classList.remove("armed"); b.textContent = "レース終了"; finishRace(); return; }
+  b.classList.add("armed"); b.textContent = "もう一度押すと終了(入力をロック)";
+  endArmTimer = setTimeout(() => { b.classList.remove("armed"); b.textContent = "レース終了"; }, 4000);
+});
+function nextRace(){
+  const L = sortedRaces(), i = L.findIndex(r => r.id === S.id);
+  return L.slice(i+1).find(r => !r.finished && !r.sample) || null;
+}
+/* the athlete just recorded: current rank, gaps, and the athletes either side */
+let flashLast = false;
+function renderLast(){
+  const c = $("#lastCard"), r = S.lastRec && S.records.find(x => x.id === S.lastRec);
+  $("#deck").classList.toggle("has-last", !!(r && r.bib));
+  if (!r || !r.bib){ c.hidden = true; c.innerHTML = ""; return; }
+  const lap = lapMap().get(r.id) || 1;
+  const a = athleteOf(r.bib), rows = resultsFor(r.split, lap).filter(x => x.el != null), i = rows.findIndex(x => x.r.id === r.id);
+  const me = rows[i], up = rows[i-1], dn = rows[i+1];
+  const nm = x => x.a ? esc(nmOf(x.a)) : `<span class="tag warn">未登録</span>`;
+  const row = (x, cls, gap) => x ? `<tr class="${cls}"><td class="n">${x.rank}</td><td class="n" style="font-weight:700">${esc(x.bib)}</td><td class="nm">${nm(x)}</td><td class="n">${fmtEl(x.el)}</td><td class="n">${gap}</td></tr>` : "";
+  c.innerHTML = `<div class="lc-head"><span>記録した選手 ・ ${esc(pointLabel(r.split, lap))} ・ ${hms(r.t)}</span><button class="x" id="lcClose" aria-label="閉じる">×</button></div>
+    <div class="lc-main"><div class="lc-bib">${esc(r.bib)}</div>
+      <div class="lc-name">${a ? esc(nmOf(a)) : '<span class="tag warn">未登録の番号</span>'}${a ? `<small>${esc([a.club, a.cat].filter(Boolean).join(" ・ "))}</small>` : ""}</div>
+      <div class="lc-rank">${me ? `${me.rank}<small>位 / ${rows.length}</small>` : "—"}</div></div>
+    ${me ? `<div class="lc-grid">
+        <div><small>タイム</small><b class="time">${fmtEl(me.el)}</b></div>
+        <div><small>トップ差</small><b class="${me.rank === 1 ? "top" : "behind"}">${me.rank === 1 ? "トップ" : "+" + fmtEl(me.behind)}</b></div>
+        ${up && up.rank !== 1 ? `<div><small>${up.rank}位との差</small><b class="behind">+${fmtEl(me.el - up.el)}</b></div>` : ""}
+        ${dn ? `<div><small>${dn.rank}位との差</small><b class="ahead">-${fmtEl(dn.el - me.el)}</b></div>` : ""}
+        ${lap > 1 && me.lapTime != null ? `<div><small>ラップ</small><b>${fmtEl(me.lapTime)}</b></div>` : ""}</div>
+      <table class="lc-near"><tbody>${row(up, "", "+" + (up ? fmtEl(me.el - up.el) : ""))}${row(me, "me", "")}${row(dn, "", dn ? "-" + fmtEl(dn.el - me.el) : "")}</tbody></table>`
+      : `<div class="lc-stats">${a ? "スタート時刻がないためタイムを出せません" : "スタートリストにない番号です"}</div>`}`;
+  c.hidden = false;
+  if (flashLast){ c.classList.remove("flash"); void c.offsetWidth; c.classList.add("flash"); flashLast = false; }
+}
+$("#lastCard").addEventListener("click", e => { if (e.target.closest("#lcClose")){ S.lastRec = null; save(); renderAll(); } });
+
+/* look up an athlete by bib: every point, with rank and gaps, without recording anything */
+let lookBib = null;
+function lookUp(bib){
+  bib = normBib(bib); if (!bib) return;
+  if (!athleteOf(bib) && !S.records.some(r => r.bib === bib)){ toast(`${bib} はスタートリストにも記録にもありません`, "warn"); return; }
+  lookBib = bib; buf = ""; bufT = null; renderAll();
+  showBelowBar($("#lookCard"));
+}
+function renderLook(){
+  const c = $("#lookCard");
+  if (!lookBib){ c.hidden = true; c.innerHTML = ""; $("#lastCard").classList.remove("under-look"); return; }
+  const a = athleteOf(lookBib);
+  let lastRows = null, lastMe = null;
+  const lines = S.splits.flatMap((name, i) => {
+    const n = (passesAt(i)[lookBib] || []).length;
+    if (!n) return [`<tr><td>${esc(name)}</td><td colspan="4"><span class="muted" style="font-family:var(--f-body)">未通過</span></td></tr>`];
+    return Array.from({length: n}, (_, L0) => {
+    const L = L0 + 1, rows = resultsFor(i, L).filter(x => x.el != null), k = rows.findIndex(x => x.bib === lookBib), me = rows[k];
+    const rec = passesAt(i)[lookBib][L0], label = esc(pointLabel(i, L));
+    if (!me) return `<tr><td>${label}</td><td colspan="4">${hmsT(rec.t)} 通過(タイムなし)</td></tr>`;
+    lastRows = rows; lastMe = me;
+    const up = rows[k-1], dn = rows[k+1];
+    return `<tr><td>${label}<br><small>${hms(me.r.t)} 通過</small></td><td><span class="rk">${me.rank}</span><small>/${rows.length}</small></td><td>${fmtEl(me.el)}${L > 1 && me.lapTime != null ? `<br><small>ラップ ${fmtEl(me.lapTime)}</small>` : ""}</td>
+      <td>${me.rank === 1 ? '<span class="tag ok">トップ</span>' : "+" + fmtEl(me.behind)}</td>
+      <td>${up ? `<small>${up.rank}位</small>+${fmtEl(me.el - up.el)}` : "—"}<br>${dn ? `<small>${dn.rank}位</small>-${fmtEl(dn.el - me.el)}` : ""}</td></tr>`;
+    });
+  });
+  const best = lastRows, bme = lastMe;
+  c.innerHTML = `<div class="lc-head"><span>呼び出し ・ スタート ${esc(S.startType === "mass" ? (S.massStart ? hms(S.massStart) : "一斉") : (a?.start || "—"))}</span><button class="x" id="lkClose" aria-label="閉じる">×</button></div>
+    <div class="lc-main"><div class="lc-bib">${esc(lookBib)}</div>
+      <div class="lc-name">${a ? esc(nmOf(a)) : '<span class="tag warn">未登録の番号</span>'}${a ? `<small>${esc([a.club, a.cat].filter(Boolean).join(" ・ "))}</small>` : ""}</div>
+      <div class="lc-rank">${bme ? `${bme.rank}<small>位 / ${best.length}</small>` : "—"}</div></div>
+    ${(() => { const FCk = fisCalc(), f = FCk && FCk.map.get(lookBib), own = ownPts(a), u = fisUrl(a);
+      return (f || isFinite(own) || u) ? `<div class="lc-stats">${f ? `<span>FISポイント <b>${f.pts.toFixed(2)}</b></span><span>レースP ${f.rp.toFixed(2)} + ペナルティ ${FCk.pen.toFixed(2)}</span>` : ""}${isFinite(own) ? `<span>持ち点 <b>${own.toFixed(2)}</b></span>` : ""}${u ? `<a href="${u}" target="_blank" rel="noopener">FISで確認</a>` : ""}</div>` : ""; })()}
+    <table class="lk-tbl"><thead><tr><th>ポイント</th><th>順位</th><th>タイム</th><th>トップ差</th><th>前後との差</th></tr></thead><tbody>${lines.join("")}</tbody></table>`;
+  c.hidden = false;
+}
+$("#lookCard").addEventListener("click", e => { if (e.target.closest("#lkClose")){ lookBib = null; renderAll(); } });
+$("#btnLook").addEventListener("click", () => { if (buf) lookUp(buf); });
+function renderEnd(){
+  const p = $("#endPanel"), fin = !!S.finished;
+  $("#deck").classList.toggle("finished", fin);
+  p.hidden = !fin; if (!fin){ p.innerHTML = ""; return; }
+  const last = S.splits.length - 1;
+  const done = Object.values(passesAt(last)).filter(l => l.length >= (S.laps || 1)).length;
+  const wait = S.records.filter(r => !r.bib).length;
+  p.innerHTML = `<div class="ttl">レース終了 <span class="num">${hms(S.finished)}</span></div>
+    <div class="stats">${esc(S.splits[last])} 通過 <b>${done}</b> / ${S.athletes.length} 名 ・ 記録 <b>${S.records.filter(r => r.bib).length}</b> 件${wait?` ・ <span style="color:var(--warn)">番号待ち ${wait} 件</span>`:""}<br>入力はロックしています。結果をCSVで保存してください。</div>
+    <div class="row"><button class="btn primary" id="endCopy">結果CSVをコピー</button><button class="btn" id="endRes">結果を見る</button></div>
+    <div class="row"><button class="btn" id="endNext">${nextRace() ? "次のレース:" + esc([raceTime(nextRace()), shortName(nextRace().name)].filter(Boolean).join(" ")) : "次のレースを準備"}</button><button class="btn" id="endResume">再開する</button></div>`;
+}
+$("#endPanel").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "endResume") resumeRace();
+  else if (b.id === "endRes"){ tab = "res"; renderPane(); document.querySelector(".views").scrollIntoView({behavior:"smooth"}); }
+  else if (b.id === "endNext" && nextRace()){ switchRace(nextRace().id); tab = "log"; renderPane(); window.scrollTo({top:0, behavior:"smooth"}); toast(`「${shortName(S.name)}」に切り替えました`); }
+  else if (b.id === "endNext"){ tab = "start"; renderPane(); document.querySelector(".views").scrollIntoView({behavior:"smooth"}); toast("次のスタートリストを読み込み、「新しいレースとして作成」を押してください"); }
+  else if (b.id === "endCopy"){ tab = "set"; renderPane(); $("#csvCopy")?.click(); document.querySelector(".views").scrollIntoView({behavior:"smooth"}); }
+});
+
+/* ---------- voice ---------- */
+const KD = {"〇":0,"零":0,"一":1,"二":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9};
+function kanjiToNum(s){
+  if (!/[十百千]/.test(s)) return s.split("").map(c => KD[c]).join("");
+  let total = 0, cur = 0;
+  for (const c of s){
+    if (c in KD) cur = KD[c];
+    else { const m = c==="十"?10:c==="百"?100:1000; total += (cur||1)*m; cur = 0; }
+  }
+  return String(total + cur);
+}
+function extractBibs(text){
+  let t = text.normalize("NFKC");
+  t = t.replace(/[〇零一二三四五六七八九十百千]+/g, kanjiToNum);
+  return (t.match(/\d{1,5}/g) || []).map(n => String(parseInt(n,10)));
+}
+let rec = null, listening = false, session = 0, stamps = {};
+function setVoiceUI(){
+  $("#btnVoice").setAttribute("aria-pressed", listening);
+  $("#voiceSub").textContent = listening ? "聞き取り中" : "押して開始";
+  $("#deck").classList.toggle("listening", listening);
+}
+function handleVoice(text, t){
+  const shown = esc(text.trim());
+  if (/取り?消し|キャンセル|やり直し|undo/i.test(text)){ undoLast(); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → 取り消し`; return; }
+  if (/^(タイム|たいむ|time|はい|ハイ)$/i.test(text.trim())){ tapTime(); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → タイムのみ記録`; return; }
+  const bibs = extractBibs(text);
+  if (/呼び?出|結果/.test(text) && bibs.length){ lookUp(bibs[0]); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → ${bibs[0]} を呼び出し`; return; }
+  $("#heard").innerHTML = `聞き取り:<b>${shown}</b>` + (bibs.length ? ` → ${bibs.join("・")}` : " → 番号なし");
+  const tt = t - (Number(S.latency)||0)*1000;
+  bibs.forEach(b => commitBib(b, tt, "voice"));   // several numbers in one breath share the time (group finish)
+}
+function startVoice(){
+  if (locked()) return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR){ toast("このブラウザは音声入力に対応していません。Android の Chrome か iPhone の Safari で開いてください。", "warn"); return; }
+  rec = new SR(); rec.lang = S.voiceLang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+  rec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++){
+      const k = session + ":" + i;
+      if (!stamps[k]) stamps[k] = Date.now();          // time of first partial word ≈ when the bib was called out
+      const r = e.results[i];
+      if (r.isFinal) handleVoice(r[0].transcript, stamps[k]);
+      else $("#heard").innerHTML = `聞き取り中:<b>${esc(r[0].transcript)}</b>`;
+    }
+  };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed"){
+      listening = false; setVoiceUI();
+      toast("マイクが使えません。この表示ではマイクが許可されていないため、ファイル版をブラウザで開いてください。", "warn");
+    }
+  };
+  rec.onend = () => { if (listening){ session++; stamps = {}; try { rec.start(); } catch(e){} } };
+  try { rec.start(); listening = true; setVoiceUI(); $("#heard").textContent = "例:「23」「ゼッケン百五」「12、15、7」(同時着)「取り消し」"; }
+  catch(e){ toast("音声入力を開始できませんでした", "warn"); }
+}
+function stopVoice(){ listening = false; try { rec && rec.stop(); } catch(e){} setVoiceUI(); }
+$("#btnVoice").addEventListener("click", () => listening ? stopVoice() : startVoice());
+
+/* ---------- camera + OCR ---------- */
+let stream = null, shotT = null, tessWorker = null, tessFailed = false, sampler;
+const video = $("#video"), shot = $("#shot");
+async function getSampler(){
+  if (sampler !== undefined) return sampler;
+  sampler = null;
+  try {
+    if (window.claude && window.claude.use){
+      const s = await window.claude.use("sample");
+      if (s){ const lim = await s.limits().catch(() => null); if (lim && lim.images) sampler = s; }
+    }
+  } catch(e){}
+  return sampler;
+}
+async function openCam(){
+  if (locked()) return;
+  $("#camPanel").hidden = false; $("#btnCam").setAttribute("aria-pressed","true");
+  $("#cands").innerHTML = ""; shot.hidden = true; video.hidden = false; $("#guide").hidden = false;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("nomedia");
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}, width:{ideal:1280}, height:{ideal:960}}, audio:false});
+    video.srcObject = stream; await video.play();
+    $("#btnShoot").hidden = false;
+    $("#camStatus").textContent = "ビブを枠に入れて「撮影して読み取る」。押した瞬間の時刻で記録します。";
+  } catch(e){
+    $("#btnShoot").hidden = true; video.hidden = true; $("#guide").hidden = true;
+    $("#camStatus").textContent = "この表示ではライブ映像が使えません。「写真から」でカメラ撮影した画像を読み取れます(押した時刻で記録)。";
+  }
+}
+function closeCam(){
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $("#camPanel").hidden = true; $("#btnCam").setAttribute("aria-pressed","false");
+}
+$("#btnCam").addEventListener("click", () => $("#camPanel").hidden ? openCam() : closeCam());
+$("#btnCamClose").addEventListener("click", closeCam);
+$("#btnPhoto").addEventListener("click", () => { shotT = Date.now(); $("#photoIn").value = ""; $("#photoIn").click(); });
+$("#photoIn").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f);
+  await img.decode().catch(() => {});
+  const W = img.naturalWidth, H = img.naturalHeight; if (!W) { $("#camStatus").textContent = "画像を開けませんでした"; return; }
+  const sc = Math.min(1, 1400 / Math.max(W, H));
+  const c = document.createElement("canvas"); c.width = Math.round(W*sc); c.height = Math.round(H*sc);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(img.src);
+  showShot(c); recognize(c, shotT || Date.now());
+});
+$("#btnShoot").addEventListener("click", () => {
+  const t = Date.now();
+  const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
+  // crop the guide box (15%..85% x 28%..72% of the displayed cover area ≈ same proportions of the frame)
+  const sx = vw*0.15, sy = vh*0.28, sw = vw*0.70, sh = vh*0.44;
+  const c = document.createElement("canvas"); const sc = Math.min(2, 900 / sw);
+  c.width = Math.round(sw*sc); c.height = Math.round(sh*sc);
+  c.getContext("2d").drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  buzz(30); recognize(c, t);
+});
+function showShot(c){
+  shot.width = c.width; shot.height = c.height; shot.getContext("2d").drawImage(c,0,0);
+  shot.hidden = false; video.hidden = true; $("#guide").hidden = true;
+}
+function enhance(c){   // grayscale + contrast stretch helps on glossy or shaded bibs
+  const g = c.getContext("2d"), d = g.getImageData(0,0,c.width,c.height), p = d.data;
+  let lo = 255, hi = 0;
+  for (let i=0;i<p.length;i+=4){ const v = (p[i]*.299 + p[i+1]*.587 + p[i+2]*.114)|0; p[i]=v; if(v<lo)lo=v; if(v>hi)hi=v; }
+  const r = Math.max(1, hi-lo);
+  for (let i=0;i<p.length;i+=4){ const v = Math.max(0, Math.min(255, (p[i]-lo)*255/r)); p[i]=p[i+1]=p[i+2]=v; }
+  g.putImageData(d,0,0); return c;
+}
+function loadTesseract(){
+  return new Promise((res, rej) => {
+    if (window.Tesseract) return res();
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+    s.onload = res; s.onerror = () => rej(new Error("load")); document.head.appendChild(s);
+  });
+}
+function withTimeout(p, ms){ return Promise.race([p, new Promise((_,r) => setTimeout(() => r(new Error("timeout")), ms))]); }
+async function ocrTesseract(c){
+  if (tessFailed) throw new Error("off");
+  try {
+    if (!tessWorker){
+      await withTimeout(loadTesseract(), 10000);
+      tessWorker = await withTimeout(Tesseract.createWorker("eng"), 25000);
+      await tessWorker.setParameters({tessedit_char_whitelist:"0123456789", tessedit_pageseg_mode:"11"});
+    }
+    const {data} = await withTimeout(tessWorker.recognize(c), 15000);
+    return data.text || "";
+  } catch(e){ tessFailed = true; throw e; }
+}
+async function ocrClaude(c){
+  const s = await getSampler(); if (!s) throw new Error("none");
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", .9));
+  const {text} = await s("この画像はレース参加者のゼッケン(ビブ)です。読めるゼッケン番号の数字だけを半角カンマ区切りで答えてください。読めなければ「なし」とだけ答えてください。", {images:[blob], modelTier:"quick", cache:false});
+  return text;
+}
+async function recognize(c, t){
+  $("#cands").innerHTML = ""; $("#camStatus").textContent = "読み取り中…(時刻 " + hmsT(t) + " を確保済み)";
+  enhance(c);
+  let text = null, how = "";
+  const preferClaude = !!(window.claude && window.claude.use) && await getSampler();
+  try {
+    if (preferClaude){ text = await ocrClaude(c); how = "Claude"; }
+    else { text = await ocrTesseract(c); how = "端末内OCR"; }
+  } catch(e){
+    try { if (!preferClaude){ text = await ocrClaude(c); how = "Claude"; } } catch(e2){}
+  }
+  if (text == null){ $("#camStatus").textContent = "読み取りが使えない環境です。キーパッドか音声で入力してください(時刻はタップで先に確保できます)。"; return; }
+  let nums = [...new Set(extractBibs(text))].filter(n => n.length <= 5);
+  nums.sort((a,b) => (athleteOf(b)?1:0) - (athleteOf(a)?1:0));
+  const known = nums.filter(n => athleteOf(n));
+  if (!nums.length){ $("#camStatus").textContent = `番号が見つかりませんでした(${how})。近づいてもう一度。`; return; }
+  if (S.autoCam && known.length === 1 && nums.length <= 2){
+    commitBib(known[0], t, "cam");
+    $("#camStatus").textContent = `${known[0]} を自動確定(${how})。違う場合は記録タブで修正。`;
+    return;
+  }
+  $("#camStatus").textContent = `候補をタップして確定(${how}・時刻 ${hmsT(t)})`;
+  $("#cands").innerHTML = nums.slice(0,8).map(n => {
+    const a = athleteOf(n);
+    return `<button class="${a?"known":""}" data-bib="${n}" data-t="${t}"><span class="num">${n}</span><small>${a?esc(nmOf(a)):"未登録"}</small></button>`;
+  }).join("");
+}
+$("#cands").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  commitBib(b.dataset.bib, +b.dataset.t, "cam"); $("#cands").innerHTML = ""; $("#camStatus").textContent = "記録しました。次のビブへ。";
+  if (stream){ shot.hidden = true; video.hidden = false; $("#guide").hidden = false; }
+});
+
+/* ---------- results ---------- */
+/* Laps: every pass of the same bib at the same point is the next lap, in time order. */
+function passesAt(split){
+  const by = {};
+  S.records.filter(r => r.split === split && r.bib != null).sort((a,b) => a.t - b.t).forEach(r => (by[r.bib] ||= []).push(r));
+  return by;
+}
+function lapMap(){
+  const m = new Map();
+  S.splits.forEach((_, i) => Object.values(passesAt(i)).forEach(list => list.forEach((r, k) => m.set(r.id, k + 1))));
+  return m;
+}
+function maxLap(split){ return Math.max(0, ...Object.values(passesAt(split)).map(l => l.length)); }
+function lapsOn(){ return (S.laps || 1) > 1 || S.splits.some((_, i) => maxLap(i) > 1); }
+/* Distance of a pass: the point's own km (read from its name, e.g. "4.0km") plus one lap length per extra lap */
+function pointKm(split){ const m = String(S.splits[split] || "").normalize("NFKC").match(/(\d+(?:\.\d+)?)\s*km/i); return m ? +m[1] : null; }
+function distKm(split, lap){ const k = pointKm(split), L = +S.lapKm || 0; return k == null || !(L > 0) ? null : k + (lap - 1) * L; }
+function fmtKm(v){ const r = Math.round(v * 100) / 100; return (Number.isInteger(r * 10) ? r.toFixed(1) : r.toFixed(2)) + "km"; }
+function pointLabel(split, lap){
+  const d = distKm(split, lap), fin = (S.laps || 1) > 1 && lap === S.laps && split === S.splits.length - 1 ? "・最終" : "";
+  if (d != null) return fmtKm(d) + (lapsOn() ? `(${lap}周目${fin})` : "");
+  return (S.splits[split] ?? "") + (lapsOn() ? ` ${lap}周目${fin}` : "");
+}
+function lapName(lap, split){ if (!lapsOn()) return ""; return `${lap}周目${(S.laps || 1) > 1 && lap === S.laps && split === S.splits.length - 1 ? "(最終)" : ""}`; }
+function resultsFor(split, lap = 1){
+  const rows = [];
+  for (const [bib, list] of Object.entries(passesAt(split))){
+    const r = list[lap - 1]; if (!r) continue;
+    const a = athleteOf(bib); const st = startEpoch(a, r.t), prev = list[lap - 2];
+    rows.push({bib, a, r, lap, el: st == null ? null : r.t - st, lapTime: prev ? r.t - prev.t : (st == null ? null : r.t - st)});
+  }
+  rows.sort((x,y) => (x.el ?? 9e15) - (y.el ?? 9e15));
+  const lead = rows.find(x => x.el != null)?.el;
+  rows.forEach((x,i) => { x.rank = x.el == null ? null : i+1; x.behind = (x.el != null && lead != null) ? x.el - lead : null; });
+  return rows;
+}
+
+/* ---------- render ---------- */
+function renderHeader(){
+  const groups = {}, venueOf = {}; sortedRaces().forEach(r => { const k = r.date || "日付なし"; (groups[k] ||= []).push(r); if (r.venue) venueOf[k] = r.venue; });
+  const keys = Object.keys(groups);
+  // words every race of a day shares (the event name) go in the group label, so each option shows what differs
+  const prefix = L => { if (L.length < 2) return []; const w = L.map(r => shortName(r.name).split(" ")); const out = [];
+    for (let i = 0; i < w[0].length - 1; i++){ if (w.every(x => x[i] === w[0][i] && x.length > i + 1)) out.push(w[0][i]); else break; } return out; };
+  const opt = (r, cut) => `<option value="${r.id}" ${r.id===S.id?"selected":""}>${esc([raceTime(r), shortName(r.name).split(" ").slice(cut).join(" ")].filter(Boolean).join(" "))}${r.finished?"(終了)":""}</option>`;
+  $("#raceSel").innerHTML = (keys.length > 1 || keys[0] !== "日付なし"
+      ? keys.map(k => { const pf = prefix(groups[k]); return `<optgroup label="${esc([k === "日付なし" ? "" : k, venueOf[k] || "", pf.join(" ")].filter(Boolean).join(" ") || k)}">${groups[k].map(r => opt(r, pf.length)).join("")}</optgroup>`; }).join("")
+      : groups[keys[0]].map(r => opt(r, 0)).join(""))
+    + `<option value="__add">+ スタートリストを追加</option>`;
+  $("#sampleFlag").hidden = !S.sample;
+  const sel = $("#pointSel");
+  sel.innerHTML = S.splits.map((s,i) => `<option value="${i}" ${i===S.point?"selected":""}>${esc(s)}</option>`).join("");
+}
+function renderReadout(){
+  const lb = $("#btnLook"); if (lb){ lb.disabled = !buf; lb.textContent = buf ? `${buf} の結果を呼び出す` : "入力した番号の結果を呼び出す"; }
+  const o = $("#bibOut"), who = $("#whoOut");
+  o.textContent = buf || "000"; o.classList.toggle("empty", !buf);
+  if (buf){
+    const a = athleteOf(buf);
+    if (a){
+      const done = S.records.filter(r => r.bib === a.bib && r.split === S.point).length;
+      const full = (S.laps || 1) > 1 && done >= S.laps;
+      who.innerHTML = `<b>${esc(nmOf(a))}</b> ${esc(a.cat||"")} ・ スタート ${esc(S.startType==="mass"?"一斉":a.start)}${done ? ` <span class="tag ${full ? "warn" : "ok"}">${full ? `${S.laps}周 済み` : `次は ${done + 1}周目`}</span>` : ""}`;
+    } else who.innerHTML = `<span class="tag warn">未登録の番号</span>`;
+  } else {
+    const p = pendingList().length;
+    who.textContent = p ? `番号待ちのタイムが ${p} 件。入力した番号は古い順に割り当てます。` : `記録先:${S.splits[S.point]}`;
+  }
+  const eb = $("#editBanner");
+  if (editId){
+    const r = S.records.find(x => x.id === editId);
+    eb.hidden = false; eb.innerHTML = `<span>${esc(r?.bib ?? "番号なし")} (${r?hmsT(r.t):""}) の番号を修正中。新しい番号を入力</span><button id="cancelEdit">やめる</button>`;
+    $("#cancelEdit").onclick = () => { editId = null; renderAll(); };
+  } else eb.hidden = true;
+}
+function renderPending(){
+  const p = pendingList(), el = $("#pending");
+  if (!p.length){ el.innerHTML = ""; return; }
+  el.innerHTML = `<span class="lbl">番号待ち</span>` + p.map(r =>
+    `<span class="chip ${r.id===targetId?"sel":""}" data-id="${r.id}"><span data-pick="${r.id}">${hmsT(r.t)}</span><button class="x" data-del="${r.id}" aria-label="このタイムを削除">×</button></span>`).join("");
+}
+$("#pending").addEventListener("click", e => {
+  const d = e.target.closest("[data-del]"); if (d){ S.records = S.records.filter(r => r.id !== d.dataset.del); save(); renderAll(); return; }
+  const c = e.target.closest(".chip"); if (c){ targetId = targetId === c.dataset.id ? null : c.dataset.id; renderPending(); toast(targetId ? "次に入力した番号をこのタイムに割り当てます" : "選択を解除"); }
+});
+
+/* Several phones, one race: each phone exports its records as a short text; the main phone imports and merges them.
+   Points are matched by name; times are the phones' own clock times. */
+function exportRecords(){
+  return JSON.stringify({app:"BibVox", v:1, race:S.name, date:S.date || "", device:DB.device || "", points:S.splits,
+    records:S.records.filter(r => r.bib).map(r => [r.bib, r.split, r.t, r.id])});
+}
+/* Whole race (start list, points, settings, records) as text, so another phone can load the same race. */
+function exportRace(){
+  const r = JSON.parse(JSON.stringify(S));
+  ["id","created","sample","favs","lastRec","finished"].forEach(k => delete r[k]);
+  return JSON.stringify({app:"BibVox", kind:"race", v:1, from:DB.device || "", race:r});
+}
+function importRace(d){
+  const r = Object.assign(blankRace(d.race.name || "共有されたレース"), d.race, {id:uid(), created:Date.now(), sample:false, favs:[], finished:false});
+  r.athletes = (r.athletes || []).filter(a => a && a.bib != null).map(a => Object.assign(a, {bib:String(a.bib)}));
+  r.records = (r.records || []).filter(x => x && isFinite(x.t));
+  r.splits = Array.isArray(r.splits) && r.splits.length ? r.splits : ["フィニッシュ"];
+  r.point = Math.min(r.point || 0, r.splits.length - 1);
+  applyJa(r.athletes);
+  Object.values(DB.races).filter(x => x.sample).forEach(x => delete DB.races[x.id]);
+  addRace(r); renderAll();
+  toast(`「${r.name}」を追加しました(${r.athletes.length}人)。計測するポイントを選んでください`);
+}
+async function shareText(text, title, okMsg){
+  try { if (navigator.share && matchMedia("(pointer:coarse)").matches){ await navigator.share({title, text}); return true; } } catch(e){ if (e && e.name === "AbortError") return false; }
+  try { await navigator.clipboard.writeText(text); toast(okMsg); return true; } catch(e){ return false; }
+}
+const ptKey = n => String(n || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, "");
+function parseRecordsText(text){
+  const t = String(text || ""), a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a < 0 || b < a) return null;
+  try { const d = JSON.parse(t.slice(a, b + 1)); if (!d || d.app !== "BibVox") return null;
+    if (d.kind === "race") return d.race && Array.isArray(d.race.athletes) ? d : null;
+    return Array.isArray(d.records) && Array.isArray(d.points) ? d : null; } catch(e){ return null; }
+}
+function previewMerge(d){
+  const counts = d.points.map((_, i) => d.records.filter(r => r[1] === i).length);
+  const map = d.points.map(n => { const k = S.splits.findIndex(x => ptKey(x) === ptKey(n)); return k >= 0 ? String(k) : "new"; });
+  return {d, counts, map};
+}
+const SAME_PASS_MS = 20000;
+function applyMerge(M){
+  const d = M.d, target = [];
+  // new points go just before the finish, so the finish stays last
+  d.points.forEach((name, i) => {
+    if (!M.counts[i]){ target[i] = null; return; }
+    if (M.map[i] !== "new"){ target[i] = +M.map[i]; return; }
+    const pos = Math.max(0, S.splits.length - 1);
+    S.splits.splice(pos, 0, name);
+    S.records.forEach(r => { if (r.split >= pos) r.split++; });
+    target.forEach((v, k) => { if (v != null && v >= pos) target[k] = v + 1; });
+    if (S.point >= pos) S.point++;
+    target[i] = pos;
+  });
+  let added = 0, dup = 0;
+  d.records.forEach(([bib, sp, t, id]) => {
+    const split = target[sp]; if (split == null || !bib || !isFinite(t)) return;
+    const rid = "x" + id;
+    // two people at one point record the same pass a few seconds apart; no lap is that short, so treat it as one pass
+    if (S.records.some(r => r.id === rid || (r.bib === String(bib) && r.split === split && Math.abs(r.t - t) < SAME_PASS_MS))){ dup++; return; }
+    S.records.push({id: rid, t: +t, bib: String(bib), split, src: "imp", dev: d.device || ""}); added++;
+  });
+  return {added, dup};
+}
+const srcLabel = s => s.split("+").map(x => ({key:"キー",voice:"音声",cam:"カメラ",tap:"タップ",imp:"取込"}[x]||x)).join("→");
+/* rank and gaps of each athlete's first record at each point: to the leader, to the one just ahead, to the one just behind */
+function standings(split){
+  const m = new Map();
+  for (let L = 1; L <= Math.max(1, maxLap(split)); L++){
+  const rows = resultsFor(split, L).filter(x => x.el != null);
+  rows.forEach((x,i) => m.set(x.r.id, {rank:x.rank, n:rows.length, el:x.el, top:x.behind, lap:L, lapTime:x.lapTime,
+    up: i > 0 ? x.el - rows[i-1].el : null, down: i < rows.length-1 ? rows[i+1].el - x.el : null,
+    upRank: i > 0 ? rows[i-1].rank : null, downRank: i < rows.length-1 ? rows[i+1].rank : null}));
+  }
+  return m;
+}
+function renderLog(){
+  const list = [...S.records].sort((a,b) => b.t - a.t);
+  if (!list.length) return `<div class="empty">まだ記録はありません。番号を入力して「記録」、または「タイム」をタップ。</div>`;
+  const ST = S.splits.map((_,i) => standings(i));
+  const LM = lapMap(), showLap = lapsOn();
+  return `<div class="tbl"><table class="logtbl"><thead><tr><th>ビブ</th><th>選手</th><th class="n">順位</th><th class="n">タイム</th><th class="n">トップ差</th><th class="n">上の順位との差</th><th class="n">下の順位との差</th><th>通過時刻</th><th>ポイント</th><th>入力</th><th></th></tr></thead><tbody>` +
+    list.map(r => {
+      const a = r.bib ? athleteOf(r.bib) : null, st = a ? startEpoch(a, r.t) : null;
+      const g = ST[r.split]?.get(r.id);
+      const gap = v => v == null ? '<span class="muted">—</span>' : "+" + fmtEl(v);
+      return `<tr class="${g && g.rank === 1 ? "lead" : ""} ${r.id === S.lastRec ? "justnow" : ""}"><td class="bibcell" ${r.bib ? `data-look="${r.bib}"` : ""}>${r.bib ?? '<span class="tag warn">待ち</span>'}</td>
+      <td class="nm">${a ? esc(nmOf(a)) : (r.bib ? '<span class="tag warn">未登録</span>' : "")}</td>
+      <td class="n">${g ? `<span class="rank">${g.rank}</span><span class="muted" style="font-size:.8em">/${g.n}</span>` : ""}</td>
+      <td class="n num">${st != null ? fmtEl(r.t - st) : "—"}</td>
+      <td class="n num">${g ? (g.rank === 1 ? '<span class="tag ok">トップ</span>' : gap(g.top)) : ""}</td>
+      <td class="n num gap">${g ? (g.up == null ? '<span class="muted">—</span>' : `<small>${g.upRank}位</small> +${fmtEl(g.up)}`) : ""}</td>
+      <td class="n num gap">${g ? (g.down == null ? '<span class="muted">—</span>' : `<small>${g.downRank}位</small> -${fmtEl(g.down)}`) : ""}</td>
+      <td class="num muted">${hmsT(r.t)}</td>
+      <td class="muted">${esc(pointLabel(r.split, LM.get(r.id) || 1))}${g && g.lap > 1 && g.lapTime != null ? ` <span class="muted" style="font-size:.85em">ラップ ${fmtEl(g.lapTime)}</span>` : ""}</td>
+      <td><span class="tag">${srcLabel(r.src)}${r.dev ? `:${esc(r.dev)}` : ""}</span></td>
+      <td style="white-space:nowrap"><button class="rowbtn" data-edit="${r.id}">番号修正</button> <button class="rowbtn danger ${armed===r.id?"armed":""}" data-rm="${r.id}">${armed===r.id?"削除する":"削除"}</button></td></tr>`;
+    }).join("") + `</tbody></table></div><p class="note">順位と差は、そのポイントを通過した選手の中での現時点のものです。「3位 +0:13.5」は1つ上の3位の選手から13.5秒遅れ、「5位 -0:21.3」は1つ下の5位の選手より21.3秒速いという意味です。番号修正は時刻を保ったまま別の選手に付け替えます。削除は2回押しで確定。</p>`;
+}
+function renderRes(){
+  if (resSplit == null || resSplit >= S.splits.length) resSplit = S.splits.length - 1;
+  const ml = maxLap(resSplit);
+  if (resLap == null || resLap > Math.max(1, ml)) resLap = Math.max(1, ml);
+  const favs = S.athletes.filter(a => S.favs.includes(a.bib));
+  const all = S.splits.map((_,i) => resultsFor(i, i === resSplit ? resLap : 1));
+  const latest = (bib, i) => { const n = (passesAt(i)[bib] || []).length; return n ? resultsFor(i, n).find(y => y.bib === bib) : null; };
+  let h = "";
+  if (favs.length){
+    h += `<h3>注目選手</h3><div class="spy">` + favs.map(a => {
+      const cells = S.splits.map((s,i) => { const x = latest(a.bib, i); return `<span>${esc(x ? pointLabel(i, x.lap) : s)} <b>${x ? fmtEl(x.el) : "—"}</b>${x && x.rank ? ` ${x.rank}位 ${x.behind ? "+"+fmtEl(x.behind) : ""}` : ""}</span>`; }).join("");
+      return `<div class="spycard"><span class="bibcell">${esc(a.bib)}</span><span class="name">${esc(nmOf(a))} <span class="muted" style="font-weight:400">${esc([a.cat, a.club].filter(Boolean).join(" ・ "))}</span></span><button class="star on" data-fav="${esc(a.bib)}" aria-label="注目を外す">★</button><div class="splits">${cells}</div></div>`;
+    }).join("") + `</div>`;
+  }
+  h += `<h3>ポイント別</h3><div class="seg">` + S.splits.map((s,i) => `<button aria-pressed="${i===resSplit}" data-rs="${i}">${esc(s)}</button>`).join("") + `</div>`;
+  if (ml > 1 || (S.laps || 1) > 1) h += `<div class="seg">` + Array.from({length: Math.max(ml, 1)}, (_, k) => `<button aria-pressed="${k + 1 === resLap}" data-rl="${k + 1}">${distKm(resSplit, k + 1) != null ? `${fmtKm(distKm(resSplit, k + 1))}(${k + 1}周)` : `${k + 1}周目`}</button>`).join("") + `</div>`;
+  h += `<input class="search" id="q" placeholder="名前・ビブ・国・所属で絞り込み" value="${esc(query)}">`;
+  const q = query.trim().toLowerCase();
+  const rows = all[resSplit].filter(x => !q || x.bib.includes(q) || (x.a?.name||"").toLowerCase().includes(q) || (x.a?.cat||"").toLowerCase().includes(q) || (x.a?.club||"").toLowerCase().includes(q));
+  const notYet = S.athletes.filter(a => !all[resSplit].some(x => x.bib === a.bib)).length;
+  const FZ = fisFinal(), FC = S.fisRace && resSplit === FZ.split && resLap === FZ.lap ? fisCalc() : null;
+  if (FC) h += `<div class="fisbox"><b>FISポイント${FC.final ? "" : "(暫定)"}</b> ペナルティ <b class="num">${FC.pen.toFixed(2)}</b>
+    <span class="muted">= 上位5人の持ち点 ${FC.top.map(v => v.toFixed(2)).join(" / ")} から最高・最低を除いた3人の合計 ÷ 3.5 = ${FC.calc.toFixed(2)}${FC.pen !== FC.calc ? `(${FC.cat.label}のため ${FC.pen.toFixed(2)})` : ""} ・ F=${FC.F}</span></div>`;
+  if (!rows.length) h += `<div class="empty">このポイントの通過記録はまだありません。</div>`;
+  else h += `<div class="tbl"><table class="restbl"><thead><tr><th>順位</th><th></th><th>ビブ</th><th>選手</th><th>カテゴリ</th><th class="n">タイム</th><th class="n">差</th>${resLap > 1 ? '<th class="n">ラップ</th>' : ""}${FC ? '<th class="n">FISポイント</th><th class="n">レースP</th><th class="n">持ち点</th>' : ""}</tr></thead><tbody>` +
+    rows.map(x => `<tr class="${x.rank===1?"lead":""} ${x.r.id === S.lastRec ? "justnow" : ""}"><td class="rank">${x.rank ?? "—"}</td>
+      <td><button class="star ${S.favs.includes(x.bib)?"on":""}" data-fav="${x.bib}" aria-label="注目に追加">★</button></td>
+      <td class="bibcell" data-look="${x.bib}">${x.bib}</td><td>${x.a ? esc(nmOf(x.a)) + ((x.a.ja && x.a.name) || x.a.club ? `<div class="club">${esc([x.a.ja ? x.a.name : "", x.a.club].filter(Boolean).join(" ・ "))}</div>` : "") : '<span class="tag warn">未登録</span>'}</td><td class="muted">${esc(x.a?.cat||"")}</td>
+      <td class="n num">${fmtEl(x.el)}</td><td class="n num behind">${x.rank===1 ? "—" : x.behind != null ? "+"+fmtEl(x.behind) : ""}</td>${resLap > 1 ? `<td class="n num">${fmtEl(x.lapTime)}</td>` : ""}${FC ? (() => { const f = FC.map.get(x.bib), own = ownPts(x.a); return `<td class="n num fispts">${f ? f.pts.toFixed(2) : ""}${f && isFinite(own) && f.pts < own ? ' <span class="tag ok">更新</span>' : ""}</td><td class="n num muted">${f ? f.rp.toFixed(2) : ""}</td><td class="n num muted">${isFinite(own) ? own.toFixed(2) : "—"}</td>`; })() : ""}</tr>`).join("") +
+    `</tbody></table></div>`;
+  if (S.fisRace && !FC) h += `<p class="note">FISポイントは「${esc(pointLabel(FZ.split, FZ.lap))}」の結果で計算します。</p>`;
+  h += `<p class="note">未通過 ${notYet} 名。★で注目選手に追加すると、全ポイントの通過タイムと差を上部に常時表示します。</p>`;
+  return h;
+}
+function renderImport(){
+  let h = `<h3>スタートリストを読み込む</h3>
+    <div class="row"><button class="btn primary" id="bulkFile">ファイルを選ぶ(PDF・CSV・テキスト)</button>
+    <input type="file" id="bulkIn" multiple accept=".pdf,.txt,.csv,.tsv,application/pdf,text/plain,text/csv" hidden></div>
+    <p class="note">大会公式のスタートリストPDF(FIS形式・国内のSAJ形式)、RaceSplitterのCSV、Excelからコピーした表に対応しています。1日分のスタートリストをまとめて選ぶと、レースごとに登録できます。</p>
+    <details ${bulkText?"open":""}><summary class="note" style="cursor:pointer">表を貼り付けて読み込む</summary>
+    <div class="field" style="margin-top:6px"><label for="bulk">1行に「ビブ, 名前, 国やカテゴリ, スタート時刻」。見出し行があれば列名で判断します</label>
+    <textarea id="bulk" rows="4" placeholder="21, 青木 翔, JPN, 10:10:00&#10;22, 石川 七海, JPN, 10:10:30">${esc(bulkText)}</textarea></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="bulkParse">貼り付けた内容を読み込む</button></div></details>`;
+  const P = importPrev;
+  if (P && P.multi){
+    const have = new Set(Object.values(DB.races).map(r => (r.date||"") + "|" + r.name));
+    h += `<div class="importcard"><div class="impmeta"><b>${P.multi.length} レース</b>を読み取りました。名前を確認して作成してください。</div><div class="multi">` +
+      P.multi.map((m,i) => {
+        const how = m.startType === "mass" ? `一斉 ${esc(m.firstStart||"")}` : m.firstStart ? `${esc(m.firstStart)}〜 ${m.interval||"?"}秒間隔` : "スタート時刻なし";
+        const dup = have.has((m.date||"") + "|" + m.name);
+        return `<div class="multi-row"><div class="field"><label for="impName${i}">${esc(m.file||"")}</label><input id="impName${i}" data-mi="${i}" value="${esc(m.name)}"></div>
+          <div class="impmeta"><b>${m.athletes.length} 名</b>${m.date?` ・ ${esc(m.date)}`:""} ・ ${how}${dup?' ・ <span style="color:var(--warn)">同じ名前のレースが登録済み</span>':""}${m.warn?`<br><span style="color:var(--warn)">${esc(m.warn)}</span>`:""}</div></div>`;
+      }).join("") + `</div>
+      ${P.failed.length?`<p class="note" style="color:var(--warn)">読み取れなかったファイル:${P.failed.map(esc).join("、")}</p>`:""}
+      <div class="row"><button class="btn primary" id="impAll">${P.multi.length} レースを作成</button><button class="btn" id="impCancel">やめる</button></div></div>`;
+  } else if (P){
+    const cats = {}; P.athletes.forEach(a => { if (a.cat) cats[a.cat] = (cats[a.cat]||0) + 1; });
+    const top = Object.entries(cats).sort((a,b) => b[1]-a[1]).slice(0,6).map(([c,n]) => `${esc(c)} ${n}`).join(" ・ ");
+    const how = P.startType === "mass" ? `一斉スタート ${esc(P.firstStart||"")}` : P.firstStart ? `インターバル 第1スタート ${esc(P.firstStart)} ・ ${P.interval||"?"}秒間隔` : "スタート時刻なし";
+    h += `<div class="importcard">
+      <div class="field"><label for="impName">レース名</label><input id="impName" value="${esc(P.name)}"></div>
+      <div class="impmeta"><b>${P.athletes.length} 名</b>${P.venue?` ・ ${esc(P.venue)}`:""}${P.date?` ・ ${esc(P.date)}`:""} ・ ${how}${top?`<br>${top}`:""}</div>
+      <div class="tbl"><table><tbody>${P.athletes.slice(0,3).map(a => `<tr><td class="bibcell">${esc(a.bib)}</td><td>${esc(a.name)}</td><td class="muted">${esc(a.club||"")}</td><td class="muted">${esc(a.cat||"")}</td><td class="num">${esc(a.start||"")}</td></tr>`).join("")}
+      ${P.athletes.length>3?`<tr><td colspan="5" class="muted">…ほか ${P.athletes.length-3} 名(最後:${esc(P.athletes[P.athletes.length-1].bib)} ${esc(P.athletes[P.athletes.length-1].name)})</td></tr>`:""}</tbody></table></div>
+      ${P.noTimes?`<div class="row"><div class="field"><label for="impFirst">第1スタート(インターバルの場合)</label><input id="impFirst" placeholder="10:00:00" value="${esc(P.firstStart||"")}"></div>
+        <div class="field"><label for="impInt">間隔(秒)</label><input id="impInt" type="number" min="1" value="${P.interval||30}"></div></div>
+        <p class="note">スタート時刻が入っていないリストです。第1スタートを入れるとリストの順に時刻を振ります。一斉スタートなら空欄のまま作成し、スタートリスト画面で「マス(一斉)」を選んでください。</p>`:""}
+      ${P.warn?`<p class="note" style="color:var(--warn)">${esc(P.warn)}</p>`:""}
+      <div class="row"><button class="btn primary" id="impNew">新しいレースとして作成</button>
+        <button class="btn" id="impMerge">今のレースに追加・更新</button>
+        <button class="btn danger ${armed==="impRep"?"armed":""}" id="impRep">${armed==="impRep"?"記録も消して置き換える":"今のレースを置き換え"}</button>
+        <button class="btn" id="impCancel">やめる</button></div>
+    </div>`;
+  }
+  return h;
+}
+function renderStart(){
+  const cats = [...new Set(S.athletes.map(a => a.cat).filter(Boolean))].sort();
+  if (!cats.includes(favCat)) favCat = cats[0] || "";
+  let h = renderImport();
+  h += `<h3>スタート方式</h3><div class="seg">
+    <button data-st="interval" aria-pressed="${S.startType==="interval"}">インターバル(個別スタート)</button>
+    <button data-st="mass" aria-pressed="${S.startType==="mass"}">マス(一斉)</button></div>`;
+  if (S.startType === "mass"){
+    h += `<div class="row"><button class="btn primary" id="massGo">今スタート</button><div class="field"><label for="massAt">スタート時刻</label><input id="massAt" value="${S.massStart?hmsT(S.massStart):""}" placeholder="10:00:00"></div><button class="btn" id="massSet">時刻を設定</button></div>`;
+  } else {
+    h += `<div class="row"><div class="field"><label for="genFirst">先頭スタート</label><input id="genFirst" value="${esc(S.athletes[0]?.start||"10:00:00")}"></div>
+      <div class="field"><label for="genInt">間隔(秒)</label><input id="genInt" type="number" min="1" value="${+S.interval || 30}"></div><button class="btn" id="genGo">リスト順に時刻を振る</button></div>`;
+  }
+  const ne = nextEntry();
+  h += `<h3>ビブ番号でまとめて追加</h3>
+    <div class="manual">
+      <div class="field" style="flex:3 1 200px"><label for="bbRange">ビブ番号(範囲やカンマ区切り)</label><input id="bbRange" placeholder="例:1-50, 101-120" value="${esc(bbText)}" autocomplete="off"></div>
+      <div class="field" style="flex:1 1 110px"><label for="bbCat">カテゴリ(任意)</label><input id="bbCat" placeholder="例:男子高校" autocomplete="off"></div>
+      <button class="btn primary" id="bbAdd">まとめて追加</button>
+      <button class="btn" id="bbSetCat">カテゴリだけ付ける</button>
+    </div>
+    <p class="note">番号だけで選手を登録します。名前・所属・カテゴリは、あとで下の一覧で入力できます。${S.startType === "interval" ? `スタート時刻は番号の小さい順に ${+S.interval || 30} 秒間隔で、今の最後のスタートの次から振ります。` : ""}「カテゴリだけ付ける」は、登録済みの番号にカテゴリをまとめて設定します。</p>`;
+  h += `<h3>選手を手入力で追加</h3>
+    <div class="manual">
+      <div class="field" style="flex:0 1 80px"><label for="maBib">ビブ</label><input id="maBib" inputmode="numeric" value="${esc(ne.bib)}"></div>
+      <div class="field" style="flex:2 1 180px"><label for="maName">名前</label><input id="maName" placeholder="例:山田 太郎" autocomplete="off"></div>
+      <div class="field" style="flex:2 1 160px"><label for="maClub">所属</label><input id="maClub" placeholder="例:○○高校" value="${esc(lastClub)}" autocomplete="off"></div>
+      <div class="field" style="flex:1 1 90px"><label for="maCat">国/カテゴリ</label><input id="maCat" placeholder="例:JPN" value="${esc(lastCat)}" autocomplete="off"></div>
+      ${S.startType === "interval" ? `<div class="field" style="flex:1 1 110px"><label for="maStart">スタート</label><input id="maStart" inputmode="numeric" value="${esc(ne.start)}"></div>` : ""}
+      <button class="btn primary" id="maAdd">追加</button>
+    </div>
+    <p class="note">名前を入れて「追加」かEnterで登録します。ビブは自動で次の番号に、スタート時刻は${S.startType === "interval" ? ` ${+S.interval || 30} 秒後に` : ""}進みます。所属と国は前の選手と同じ内容が残ります。</p>`;
+  h += `<h3>選手(${S.athletes.length})</h3>`;
+  if (cats.length) h += `<div class="row" style="margin-bottom:8px"><div class="field" style="flex:0 1 160px"><label for="favCat">国・カテゴリで★</label><select id="favCat">${cats.map(c => `<option ${c===favCat?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
+    <button class="btn" id="favAdd">★を付ける</button><button class="btn" id="favClear">★を全部外す</button><span class="note">★ ${S.favs.length} 名</span></div>`;
+  const blanks = S.athletes.filter(a => !a.name).length;
+  if (blanks || onlyBlank) h += `<div class="row" style="margin-bottom:8px"><button class="btn ${onlyBlank ? "primary" : ""}" id="onlyBlank">${onlyBlank ? "全員を表示" : `名前未入力だけ表示(${blanks} 名)`}</button><span class="note">名前欄でEnterを押すと、次の名前欄に移ります。</span></div>`;
+  h += `<div class="tbl"><table><thead><tr><th>ビブ</th><th>名前</th><th>日本語名</th><th>所属</th><th>国/カテゴリ</th><th>FISコード</th><th>持ち点</th>${S.startType==="interval"?"<th>スタート</th>":""}<th></th></tr></thead><tbody>` +
+    S.athletes.map((a,i) => onlyBlank && a.name ? "" : `<tr><td style="width:70px"><input id="ab${i}" data-i="${i}" data-f="bib" value="${esc(a.bib)}" inputmode="numeric"></td>
+      <td><input id="an${i}" data-i="${i}" data-f="name" value="${esc(a.name)}" placeholder="名前を入力"></td>
+      <td style="min-width:7em"><input id="aj${i}" data-i="${i}" data-f="ja" value="${esc(a.ja||"")}" placeholder="例:山田太郎"></td>
+      <td><input id="al${i}" data-i="${i}" data-f="club" value="${esc(a.club||"")}"></td>
+      <td style="width:80px"><input id="ac${i}" data-i="${i}" data-f="cat" value="${esc(a.cat||"")}"></td>
+      <td style="width:96px"><input id="ak${i}" data-i="${i}" data-f="code" value="${esc(a.code||"")}" inputmode="numeric"></td>
+      <td style="width:80px"><input id="af${i}" data-i="${i}" data-f="fis" value="${esc(a.fis||"")}" inputmode="decimal"></td>
+      ${S.startType==="interval"?`<td style="width:110px"><input id="as${i}" data-i="${i}" data-f="start" value="${esc(a.start||"")}"></td>`:""}
+      <td><button class="rowbtn danger ${armed==="a"+i?"armed":""}" data-arm="a${i}">${armed==="a"+i?"削除する":"削除"}</button></td></tr>`).join("") +
+    `</tbody></table></div><div class="row" style="margin-top:8px"><button class="btn" id="addAth">1行追加</button></div>`;
+  return h;
+}
+function renderRaces(){
+  const list = sortedRaces();
+  return `<h3>レース(この端末に ${list.length} 件)</h3><div class="races">` + list.map(r => {
+    const cur = r.id === S.id, nRec = r.records.filter(x => x.bib).length;
+    return `<div class="race-row ${cur?"cur":""}"><div class="rr-main"><b>${esc(r.name)}</b>${r.sample?' <span class="tag warn">サンプル</span>':""}${r.finished?' <span class="tag">終了</span>':""}
+      <span class="muted">${r.date?esc(r.date)+" ・ ":""}${r.venue?esc(r.venue)+" ・ ":""}${raceTime(r)?raceTime(r)+"スタート ・ ":""}${r.athletes.length} 名 ・ 記録 ${nRec} 件</span></div>
+      ${cur?'<span class="tag ok">使用中</span>':`<button class="rowbtn" data-race="${r.id}">切り替え</button>`}
+      <button class="rowbtn danger ${armed==="del"+r.id?"armed":""}" data-delrace="${r.id}">${armed==="del"+r.id?"削除する":"削除"}</button></div>`;
+  }).join("") + `</div>${newForm ? `<div class="newrace">
+    <div class="field"><label for="nrName">レース名</label><input id="nrName" placeholder="例:男子 10km クラシック"></div>
+    <div class="row"><div class="field"><label for="nrDate">日付</label><input id="nrDate" type="date" value="${todayStr()}"></div>
+      <div class="field"><label for="nrVenue">場所</label><input id="nrVenue" value="${esc(S.venue||"")}" placeholder="例:志賀高原"></div></div>
+    <div class="row"><div class="field"><label for="nrType">スタート方式</label><select id="nrType"><option value="interval">インターバル</option><option value="mass">マス(一斉)</option></select></div>
+      <div class="field"><label for="nrFirst">第1スタート</label><input id="nrFirst" value="10:00:00" inputmode="numeric"></div>
+      <div class="field"><label for="nrInt">間隔(秒)</label><input id="nrInt" type="number" min="1" value="30"></div></div>
+    <div class="row"><button class="btn primary" id="nrCreate">作成して選手を入力</button><button class="btn" id="nrCancel">やめる</button></div></div>` : ""}
+  <div class="row" style="margin-top:8px"><button class="btn" id="raceNew">新しいレースを手入力で作る</button><button class="btn" id="raceImport">スタートリストから作る</button></div>
+  <p class="note">切り替えても各レースのスタートリストと記録はそのまま残ります。</p>`;
+}
+function renderSet(){
+  return `<div class="form">
+    ${renderRaces()}
+    <h3>日本語名の対応表(この端末のすべてのレース共通)</h3>
+    <div class="field"><label for="jaText">1行に1人。「松本聖也 (Matsumoto Seiya)」「Seiya MATSUMOTO,松本聖也」「3101234 松本聖也」のどれでも可</label>
+      <textarea id="jaText" rows="4" placeholder="松本聖也 (Matsumoto Seiya)&#10;本田千佳 (Honda Chika)">${esc(jaText)}</textarea></div>
+    <div class="row"><button class="btn primary" id="jaAdd">登録して名前を結び付ける</button><span class="note">登録済み ${Object.keys(DB.ja || {}).filter(k => k[0] !== "#").length} 名</span></div>
+    <h3>このレース</h3>
+    <div class="field"><label for="sName">レース名</label><input id="sName" value="${esc(S.name)}"></div>
+    <div class="row"><div class="field"><label for="sDate">日付</label><input id="sDate" type="date" value="${esc(S.date||"")}"></div>
+      <div class="field"><label for="sVenue">場所</label><input id="sVenue" value="${esc(S.venue||"")}" placeholder="例:志賀高原"></div></div>
+    <div class="fisset">
+      <label class="chk"><input type="checkbox" id="sFis" ${S.fisRace ? "checked" : ""}> FISレース(結果にFISポイントを計算して出す)</label>
+      ${S.fisRace ? `<div class="row"><div class="field"><label for="sFisCat">大会の種類(最低ペナルティ)</label><select id="sFisCat">${Object.entries(FIS_CATS).map(([k,v]) => `<option value="${k}" ${k === (S.fisCat || "senior") ? "selected" : ""}>${v.label}${v.fixed ? "" : `(最低 ${v.min})`}</option>`).join("")}</select></div>
+        <div class="field"><label for="sFisF">F値</label><select id="sFisF"><option value="">自動(インターバル800・一斉1400)</option>${[800,1200,1400].map(v => `<option value="${v}" ${+S.fisF === v ? "selected" : ""}>${v}${v === 1200 ? "(スプリント)" : v === 1400 ? "(一斉・スキーアスロン)" : "(インターバル)"}</option>`).join("")}</select></div></div>
+        <p class="note">各選手の持ち点(スタート時点のFISポイント)はスタートリストの「持ち点」を使います。大会公式のPDFから読み込むと自動で入ります。ルールは「FISクロスカントリーポイント規則 2025/26」に基づきます。</p>` : ""}
+    </div>
+    <div class="field"><label for="sSplits">計測ポイント(カンマ区切り、最後がフィニッシュ)</label><input id="sSplits" value="${esc(S.splits.join(", "))}"></div>
+    <div class="row"><div class="field"><label for="sLaps">周回数(同じポイントを通る回数。1周なら1)</label><input id="sLaps" type="number" min="1" max="50" inputmode="numeric" value="${S.laps || 1}"></div>
+      <div class="field"><label for="sLapKm">1周の距離(km)</label><input id="sLapKm" type="number" min="0" step="0.001" inputmode="decimal" value="${S.lapKm || ""}" placeholder="例:5"></div></div>
+    <p class="note">同じポイントで同じビブを2回以上記録すると、自動で2周目・3周目として数えます。計測ポイントの名前に距離(例:4.0km)を入れ、1周の距離を入れておくと、2周目以降は実際の距離(4.0km の2周目なら 9.0km)で表示します。周回数を入れておくと、最終周に「最終」と出て、フィニッシュ人数もその周回で数えます。</p>
+    <div class="row">
+      <div class="field"><label for="sKey">キー入力の記録時刻</label><select id="sKey"><option value="first" ${S.keyTime==="first"?"selected":""}>最初の数字を押した瞬間</option><option value="ok" ${S.keyTime==="ok"?"selected":""}>「記録」を押した瞬間</option></select></div>
+      <div class="field"><label for="sScale">文字サイズ</label><select id="sScale"><option value="1">標準</option><option value="1.15" ${S.scale==1.15?"selected":""}>大</option><option value="1.3" ${S.scale==1.3?"selected":""}>特大</option></select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="sLang">音声の言語</label><select id="sLang"><option value="ja-JP" ${S.voiceLang==="ja-JP"?"selected":""}>日本語</option><option value="en-US" ${S.voiceLang==="en-US"?"selected":""}>English</option></select></div>
+      <div class="field"><label for="sLat">音声の遅れ補正(秒)</label><input id="sLat" type="number" step="0.1" min="0" max="3" value="${S.latency}"></div>
+      <div class="field"><label for="sAuto">カメラ</label><select id="sAuto"><option value="1" ${S.autoCam?"selected":""}>候補が1件なら自動確定</option><option value="0" ${!S.autoCam?"selected":""}>毎回タップで確定</option></select></div>
+    </div>
+    <h3>ほかの端末と共有・記録をまとめる</h3>
+    <div class="row"><button class="btn primary" id="raceShare">このレースを共有(スタートリストごと)</button></div>
+    <p class="note">スタートリスト・計測ポイント・周回などの設定(と、それまでの記録)をまとめて送ります。受け取った人は下の欄に貼り付けて「読み込む」を押すと、同じレースが追加されます。</p>
+    <div class="field"><label for="devName">この端末の名前(例:中間5km、フィニッシュ)</label><input id="devName" value="${esc(DB.device || "")}" placeholder="例:中間5km"></div>
+    <div class="row"><button class="btn primary" id="recCopy">この端末の記録を書き出す(コピー)</button><button class="btn" id="recDl">ファイルで保存</button></div>
+    <textarea id="recOut" rows="3" hidden readonly></textarea>
+    <p class="note">コピーした文字をLINEやメールで本部の端末に送ります。本部の端末では下の欄に貼り付けて「読み込む」を押すと、ビブと計測ポイントごとに記録がまとまります。同じポイントに2人いても、同じ選手の20秒以内の記録は1回の通過として扱います。全端末で同じスタートリストを使い、計測ポイントの名前をそろえてください。</p>
+    <div class="field"><label for="recIn">ほかの端末から届いたレース・記録を貼り付け</label><textarea id="recIn" rows="3" placeholder='{"app":"BibVox", …}'>${esc(recText)}</textarea></div>
+    <div class="row"><button class="btn primary" id="recParse">読み込む</button><button class="btn" id="recFile">ファイルから</button><input type="file" id="recFileIn" accept=".json,.txt,application/json,text/plain" hidden></div>
+    ${mergePrev ? `<div class="importcard">
+      <div class="impmeta"><b>${esc(mergePrev.d.device || "名前のない端末")}</b> の記録 ${mergePrev.d.records.length} 件 ・ レース「${esc(mergePrev.d.race)}」${mergePrev.d.race !== S.name ? ' <span class="tag warn">今のレースと名前が違います</span>' : ""}</div>
+      ${mergePrev.d.points.map((n, i) => mergePrev.counts[i] ? `<div class="row"><div class="field"><label for="mp${i}">「${esc(n)}」の記録 ${mergePrev.counts[i]} 件 →</label><select id="mp${i}" data-mp="${i}">
+        ${S.splits.map((x, k) => `<option value="${k}" ${String(k) === mergePrev.map[i] ? "selected" : ""}>${esc(x)}</option>`).join("")}
+        <option value="new" ${mergePrev.map[i] === "new" ? "selected" : ""}>新しいポイント「${esc(n)}」として追加</option></select></div></div>` : "").join("")}
+      <div class="row"><button class="btn primary" id="recMerge">このレースに取り込む</button><button class="btn" id="recCancel">やめる</button></div>
+    </div>` : ""}
+    <h3>書き出し</h3>
+    <div class="row"><button class="btn primary" id="csvCopy">結果CSVをコピー</button><button class="btn" id="csvDl">CSVを保存</button></div>
+    <textarea id="csvOut" rows="4" hidden readonly></textarea>
+    <h3>データ</h3>
+    <div class="row">
+      <button class="btn danger ${armed==="clrRec"?"armed":""}" id="clrRec">${armed==="clrRec"?"全記録を消す":"記録だけ消去"}</button>
+    </div>
+    <p class="note">データはこの端末のブラウザに自動保存されます。ほかの端末とは共有されないので、レース後はCSVを保存してください。</p>
+  </div>`;
+}
+function renderPane(){
+  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  const p = $("#pane");
+  p.innerHTML = tab === "log" ? renderLog() : tab === "res" ? renderRes() : tab === "start" ? renderStart() : renderSet();
+}
+function renderAll(){
+  document.documentElement.style.setProperty("--scale", S.scale || 1);
+  renderHeader(); renderReadout(); renderLook(); renderLast(); renderPending(); renderEnd(); renderPane();
+}
+
+/* ---------- pane events ---------- */
+document.querySelector(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b){ tab = b.dataset.tab; armed = null; renderPane(); } });
+$("#raceSel").addEventListener("change", e => {
+  const v = e.target.value;
+  if (v === "__add"){ e.target.value = S.id; tab = "start"; armed = null; renderPane(); document.querySelector(".views").scrollIntoView({behavior:"smooth"}); toast("「ファイルを選ぶ」でスタートリストを選んでください(複数可)"); return; }
+  switchRace(v); toast(`「${shortName(S.name)}」に切り替えました`);
+});
+$("#pointSel").addEventListener("change", e => { S.point = +e.target.value; targetId = null; save(); renderAll(); });
+
+function csv(){
+  // one row per athlete; every point and lap is its own group of columns (time, rank, gap to the leader, lap time)
+  const FCv = fisCalc();
+  const cps = [];
+  S.splits.forEach((_, i) => { for (let L = 1; L <= maxLap(i); L++) cps.push({i, L, d: distKm(i, L)}); });
+  cps.sort((a, b) => (a.d ?? (a.L - 1) * 1e4 + a.i) - (b.d ?? (b.L - 1) * 1e4 + b.i) || a.L - b.L || a.i - b.i);
+  const res = cps.map(c => { const m = new Map(); resultsFor(c.i, c.L).forEach(x => m.set(x.bib, x)); return m; });
+  const head = ["最終順位","ビブ","日本語名","名前","所属","国/カテゴリ","FISコード","持ち点"];
+  cps.forEach(c => { const n = pointLabel(c.i, c.L); head.push(`${n} タイム`, `${n} 順位`, `${n} トップ差`); if (c.L > 1) head.push(`${n} ラップ`); });
+  if (FCv) head.push("FISポイント", "レースP");
+  head.push("レース名", "日付", "場所");
+  const bibs = [...new Set(S.records.filter(r => r.bib).map(r => r.bib))];
+  const prog = b => { for (let k = cps.length - 1; k >= 0; k--){ const x = res[k].get(b); if (x && x.el != null) return {k, rank: x.rank}; } return {k: -1, rank: 1e9}; };
+  bibs.sort((a, b) => { const A = prog(a), B = prog(b); return B.k - A.k || A.rank - B.rank || (+a) - (+b); });
+  const last = cps.length - 1;
+  const rows = [head, ...bibs.map(b => {
+    const a = athleteOf(b), fin = last >= 0 ? res[last].get(b) : null;
+    const row = [fin?.rank ?? "", b, a?.ja ?? "", a?.name ?? "", a?.club ?? "", a?.cat ?? "", a?.code ?? "", isFinite(ownPts(a)) ? ownPts(a).toFixed(2) : ""];
+    cps.forEach((c, k) => { const x = res[k].get(b);
+      row.push(x && x.el != null ? fmtEl(x.el) : "", x?.rank ?? "", x && x.el != null ? (x.rank === 1 ? "0:00.0" : "+" + fmtEl(x.behind)) : "");
+      if (c.L > 1) row.push(x && x.lapTime != null ? fmtEl(x.lapTime) : ""); });
+    if (FCv){ const f = FCv.map.get(b); row.push(f ? f.pts.toFixed(2) : "", f ? f.rp.toFixed(2) : ""); }
+    row.push(S.name, S.date || "", S.venue || "");
+    return row;
+  })];
+  return "\uFEFF" + rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g,'""')}"` : v).join(",")).join("\n");
+}
+/* ---------- start list import ---------- */
+const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
+const normBib = v => { const n = parseInt(String(v ?? "").normalize("NFKC").replace(/[^\d]/g,""), 10); return isNaN(n) ? null : String(n); };
+const normTime = v => { const s = parseHMS(String(v||"").trim().split(".")[0]); return s == null ? "" : secToHMS(s); };
+
+function splitCSV(text){
+  const lines = text.replace(/^﻿/,"").split(/\r\n|\r|\n/).filter(l => l.trim());
+  if (!lines.length) return [];
+  const first = lines[0];
+  const delim = first.includes("\t") ? "\t" : (first.split(";").length > first.split(",").length ? ";" : ",");
+  return lines.map(line => {
+    if (delim !== ",") return line.split(delim).map(s => s.trim());
+    const out = []; let cur = "", q = false;
+    for (let i = 0; i < line.length; i++){
+      const c = line[i];
+      if (q){ if (c === '"' && line[i+1] === '"'){ cur += '"'; i++; } else if (c === '"') q = false; else cur += c; }
+      else if (c === '"') q = true; else if (c === ","){ out.push(cur.trim()); cur = ""; } else cur += c;
+    }
+    out.push(cur.trim()); return out;
+  });
+}
+function parseTable(text){
+  const rows = splitCSV(text); if (!rows.length) return null;
+  const head = rows[0].map(h => h.toLowerCase());
+  const hasHeader = normBib(rows[0][0]) == null || head.some(h => /bib|name|namn|名前|ビブ/.test(h));
+  let athletes = [];
+  if (hasHeader){
+    const col = re => head.findIndex(h => re.test(h));
+    let iBib = col(/bib|ビブ|ゼッケン|startnummer/); if (iBib < 0) iBib = col(/^(nr|no\.?|number|番号|#)$/);
+    const iFirst = col(/first|förnamn|given|^名$/), iLast = col(/last|efternamn|surname|family|^姓$/);
+    const iName = col(/^(name|namn|名前|氏名|選手|athlete|racer name|full name)$/);
+    const iCat = col(/^nsa$|^nat(ion)?$|nation|country|^国|categor|^group|^class|klass|カテゴリ/);
+    const iClub = col(/team|club|klubb|所属|チーム/);
+    const iStart = col(/start ?time|starttime|starttid|スタート|^start$|^time$/);
+    const iCode = col(/fis.?code|fisコード|^code$/), iFis = col(/fis.?(point|pts|ポイント)|^fis$|持ち点/), iJa = col(/日本語|漢字|^ja/);
+    if (iBib < 0) return null;
+    athletes = rows.slice(1).map(r => {
+      const bib = normBib(r[iBib]); if (!bib) return null;
+      const name = iName >= 0 ? r[iName] : [iFirst >= 0 ? r[iFirst] : "", iLast >= 0 ? r[iLast] : ""].join(" ").trim();
+      return {bib, name: name||"", cat: iCat >= 0 ? (r[iCat]||"") : "", club: iClub >= 0 ? (r[iClub]||"") : "", code: iCode >= 0 ? (r[iCode]||"").replace(/\D/g,"") : "", fis: iFis >= 0 ? (r[iFis]||"") : "", ja: iJa >= 0 ? (r[iJa]||"") : "", start: iStart >= 0 ? normTime(r[iStart]) : ""};
+    }).filter(Boolean);
+  } else {
+    // no header: bib, name, cat, start  (a 4th field that isn't a time is the club)
+    athletes = rows.map(f => {
+      const bib = normBib(f[0]); if (!bib) return null;
+      let name = f[1]||"", cat = f[2]||"", club = "", start = f[3]||"";
+      if (start && !TIME_RE.test(start)){ club = start; start = f[4]||""; }
+      const m = name.match(/^(.*)\s\((.+)\)$/); if (!club && m){ name = m[1]; club = m[2]; }   // old BibVox text: "Name (Club)"
+      return {bib, name, cat, club, start: normTime(start)};
+    }).filter(Boolean);
+  }
+  return finishImport({name:"", date:"", athletes});
+}
+
+/* FIS-style start list PDF: each athlete is a bib on one line, name+NSA just above it, club+year just below. */
+function parseFISItems(pages){
+  const meta = {title:"", sub:"", date:"", startTime:"", venue:""};
+  const athletes = [];
+  pages.forEach((items, pi) => {
+    items = items.filter(i => i.s.trim());
+    const hdr = n => items.find(i => i.s.trim() === n);
+    const H = {bib:hdr("Bib"), name:hdr("Name"), nsa:hdr("NSA"), fis:hdr("FIS"), st:hdr("Starttime") || hdr("Start Time"), code:hdr("FIS-Code"), rem:hdr("Remarks")};
+    const nameX = H.name ? H.name.x : 50, nsaX = H.nsa ? H.nsa.x : 268, fisX = H.fis ? H.fis.x : 330, remX = H.rem ? H.rem.x : 470;
+    const headY = H.name ? H.name.y : Infinity;
+    if (pi === 0){
+      const top = items.filter(i => i.y > headY + 8).sort((a,b) => b.y - a.y || a.x - b.x);
+      for (const i of top){
+        const s = i.s.trim();
+        if (!meta.date && /^\d{4}-\d{2}-\d{2}$/.test(s)) meta.date = s;
+        else if (!meta.startTime && /^Start Time\s+\d/.test(s)) meta.startTime = s.replace(/^Start Time\s+/,"");
+        else if (/\d+\s*km|Start|Sprint|Classic|Free|Skating|Mass|Pursuit/i.test(s) && !/Official|Number of/i.test(s) && !meta.sub) meta.sub = s;
+        else if (!meta.venue && meta.title && /\([A-Z]{3}\)$/.test(s)) meta.venue = s;
+        else if (!meta.title && !/Official|Number of|Jury|Delegate/i.test(s) && s.length > 3) meta.title = s;
+      }
+    }
+    const anchors = items.filter(i => i.x < nameX - 4 && /^\d{1,4}$/.test(i.s.trim()) && i.y < headY - 4);
+    for (const a of anchors){
+      const near = items.filter(i => i !== a && Math.abs(i.y - a.y) < 11);
+      const above = near.filter(i => i.y - a.y > 2), below = near.filter(i => a.y - i.y > 2), level = near.filter(i => Math.abs(i.y - a.y) <= 2);
+      const join = arr => arr.sort((p,q) => p.x - q.x).map(i => i.s.trim()).join(" ").trim();
+      const name = join(above.filter(i => i.x >= nameX - 4 && i.x < nsaX - 6));
+      if (!name) continue;
+      const nsa = join(above.filter(i => i.x >= nsaX - 6 && i.x < fisX - 6));
+      const club = join(below.filter(i => i.x >= nameX - 4 && i.x < nsaX - 6));
+      const yob = join(below.filter(i => i.x >= nsaX - 6 && i.x < fisX - 6));
+      const start = (level.find(i => TIME_RE.test(i.s.trim())) || {}).s || "";
+      const fis = (level.find(i => /^\d+\.\d{2}$/.test(i.s.trim())) || {}).s || "";
+      const code = (level.find(i => /^\d{7}$/.test(i.s.trim())) || {}).s || "";
+      const rem = join(level.filter(i => i.x >= remX - 6));
+      athletes.push({bib:normBib(a.s), name, cat:/^[A-Z]{3}$/.test(nsa) ? nsa : nsa, club, start:normTime(start), yob, fis:fis.trim(), code:code.trim(), note:rem});
+    }
+  });
+  const seen = new Set(), uniq = athletes.filter(a => !seen.has(a.bib) && seen.add(a.bib));
+  const name = [meta.title, meta.sub.replace(/\s+/g," ")].filter(Boolean).join(" ");
+  return finishImport({name, date:meta.date, venue:meta.venue, athletes:uniq, firstStartHint:meta.startTime});
+}
+/* Japanese start lists (SAJ / 学連 style): one line per athlete under a header row 「Bib コード 名前 所属名 都道府県 ポイント タイム」.
+   A PDF may hold several races; each page carries its race title, date and 開始時間, so pages are grouped into races by title + date. */
+function pdfLines(items){
+  const out = [];
+  [...items].sort((a,b) => b.y - a.y || a.x - b.x).forEach(i => {
+    const L = out.find(l => Math.abs(l.y - i.y) < 2.5);
+    if (L) L.items.push(i); else out.push({y:i.y, items:[i]});
+  });
+  out.forEach(l => { l.items.sort((a,b) => a.x - b.x); l.text = l.items.map(i => i.s).join("").replace(/\s+/g," ").trim(); });
+  return out;
+}
+// some PDFs store each character as its own text piece; glue touching pieces into words so headers like 名前 can be found
+function pdfWords(items){
+  const out = [];
+  pdfLines(items.filter(i => String(i.s).trim())).forEach(l => l.items.forEach(i => {
+    const p = out[out.length - 1], s = String(i.s).normalize("NFKC").trim();
+    if (p && p.line === l && i.x - (p.x + p.w) < 1.5) { p.s += s; p.w = i.x + (i.w || 0) - p.x; }
+    else out.push({s, x:i.x, y:i.y, w:i.w || 0, line:l});
+  }));
+  return out;
+}
+function isJPList(pages){ return pages.some(items => pdfWords(items).some(i => /^(名前|氏名|選手名)$/.test(i.s))); }
+function parseJPItems(pages){
+  const races = [];
+  let cur = null;
+  pages.forEach(raw => {
+    const items = raw.map(i => ({...i, s:String(i.s).normalize("NFKC")}));
+    const vis = pdfWords(items);
+    const hName = vis.find(i => /^(名前|氏名|選手名|Name)$/i.test(i.s.trim()));
+    if (!hName) return;
+    const headY = hName.y, onHead = re => vis.filter(i => re.test(i.s.trim()) && Math.abs(i.y - headY) < 10 && i.x > hName.x).sort((a,b) => a.x - b.x)[0];
+    const hClub = onHead(/^(所属名|所属|チーム名?|クラブ|学校名?|Club|Team)$/i);
+    const hPref = onHead(/^(都道府県|県名|地区|加盟団体|NSA)$/i);
+    const hPts = onHead(/ポイント|Points?$/i);
+    const hTime = onHead(/^(タイム|スタート時刻|時刻|Start)$/i);
+    const nameX = hName.x - 4, clubX = hClub ? hClub.x - 4 : Infinity, prefX = hPref ? hPref.x - 4 : Infinity;
+    const endX = Math.min(hPts ? hPts.x - 6 : Infinity, hTime ? hTime.x - 6 : Infinity);
+    // race heading: the line after 「スタートリスト」, the date, 開始時間 and the venue on the date line
+    const top = pdfLines(items.filter(i => i.y > headY + 12));
+    let title = "", date = "", venue = "", hint = "";
+    top.forEach((l, k) => {
+      if (!title && k > 0 && /スタートリスト|START ?LIST/i.test(top[k-1].text) && !/ジュリー|技術代表|コース/.test(l.text)) title = l.text;
+      const m = l.text.match(/(\d{4})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})/);
+      if (m && !date){
+        date = `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`;
+        const di = l.items.find(i => /\d{4}\s*[\/\-.年]/.test(i.s));
+        venue = l.items.filter(i => di && i.x < di.x).map(i => i.s).join("").replace(/\s+/g," ").trim();
+      }
+      const h = l.text.match(/(?:開始時間|開始時刻|スタート)\s*(\d{1,2}:\d{2}(?::\d{2})?)/); if (h && !hint) hint = h[1];
+    });
+    if (!title) title = (top.find(l => /\d\s*km|スプリント|クラシカル|フリー|リレー|パシュート|マススタート/i.test(l.text)) || {}).text || "";
+    const key = title + "|" + date;
+    if (!cur || cur.key !== key){
+      cur = races.find(r => r.key === key);
+      if (!cur){ cur = {key, title, date, venue, hint, athletes:[]}; races.push(cur); }
+    }
+    // rows: the leftmost whole number left of the name column is the bib
+    const below = items.filter(i => i.y < headY - 4);
+    pdfLines(below).forEach(l => {
+      const left = l.items.filter(i => i.x < nameX && i.s.trim());
+      const a = left[0];
+      if (!a || !/^\d{1,4}$/.test(a.s.trim())) return;
+      const zone = (x0, x1) => l.items.filter(i => i.x >= x0 && i.x < x1).map(i => i.s).join("").replace(/\s+/g," ").trim();
+      const name = zone(nameX, Math.min(clubX, prefX, endX));
+      if (!name || /Print|Page/i.test(name)) return;
+      const code = left.slice(1).map(i => i.s.trim()).join("").replace(/\D/g,"");
+      const tail = l.items.filter(i => i.x >= Math.min(endX, prefX + 20) && i.s.trim());
+      const start = (tail.find(i => TIME_RE.test(i.s.trim())) || {}).s || "";
+      const pts = (tail.find(i => /^\d+\.\d+$/.test(i.s.trim())) || {}).s || "";
+      cur.athletes.push({bib:normBib(a.s), name, club: hClub ? zone(clubX, Math.min(prefX, endX)) : "", cat: hPref ? zone(prefX, endX) : "",
+        start:normTime(start), saj:code, sajPts:pts.trim()});
+    });
+  });
+  return races.map(r => {
+    const seen = new Set(), athletes = r.athletes.filter(a => a.bib && !seen.has(a.bib) && seen.add(a.bib));
+    return finishImport({name:r.title || "スタートリスト", date:r.date, venue:r.venue, athletes, firstStartHint:r.hint});
+  }).filter(Boolean);
+}
+function finishImport(P){
+  const st = P.athletes.map(a => parseHMS(a.start)).filter(v => v != null);
+  if (st.length >= Math.max(1, P.athletes.length * 0.5)){
+    const sorted = [...st].sort((a,b) => a-b);
+    if (sorted[0] === sorted[sorted.length-1]){ P.startType = "mass"; P.firstStart = secToHMS(sorted[0]); }
+    else {
+      P.startType = "interval"; P.firstStart = secToHMS(sorted[0]);
+      const diffs = {}; for (let i = 1; i < sorted.length; i++){ const d = sorted[i]-sorted[i-1]; if (d > 0) diffs[d] = (diffs[d]||0) + 1; }
+      P.interval = +(Object.entries(diffs).sort((a,b) => b[1]-a[1])[0] || [30])[0];
+    }
+  } else { P.startType = "interval"; P.firstStart = P.firstStartHint || ""; P.interval = null; }
+  const missing = P.athletes.filter(a => !a.start).length;
+  if (P.startType === "interval" && missing && missing < P.athletes.length) P.warn = `${missing} 名のスタート時刻が読み取れませんでした。読み込み後に確認してください。`;
+  if (!P.athletes.length) return null;
+  if (st.length) P.athletes.sort((a,b) => (parseHMS(a.start) ?? 1e9) - (parseHMS(b.start) ?? 1e9) || (+a.bib) - (+b.bib));
+  P.noTimes = !st.length;
+  P.name = P.name || `スタートリスト ${P.athletes.length}名`;
+  return P;
+}
+function loadScript(src){
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("load")); document.head.appendChild(s); });
+}
+async function readPDF(buf){
+  if (!window.pdfjsLib){
+    const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+    await loadScript(base + "pdf.min.js");
+    // run the worker code on the page itself (cross-origin workers are often refused)
+    if (!window.pdfjsWorker) await loadScript(base + "pdf.worker.min.js");
+    pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js";
+  }
+  const doc = await pdfjsLib.getDocument({data: new Uint8Array(buf), isEvalSupported:false}).promise;
+  const pages = [];
+  for (let p = 1; p <= doc.numPages; p++){
+    const tc = await (await doc.getPage(p)).getTextContent();
+    pages.push(tc.items.map(i => ({s:i.str, x:i.transform[4], y:i.transform[5], w:i.width})));
+  }
+  if (isJPList(pages)){ const L = parseJPItems(pages); if (L.length) return L.length === 1 ? L[0] : L; }
+  return parseFISItems(pages);
+}
+async function parseFile(f){
+  if (/\.pdf$/i.test(f.name) || f.type === "application/pdf") return await readPDF(await f.arrayBuffer());
+  return parseTable(await f.text());
+}
+async function importFiles(files){
+  if (files.length === 1) return importFile(files[0]);
+  const multi = [], failed = [];
+  for (let i = 0; i < files.length; i++){
+    toast(`読み込み中… ${i+1}/${files.length}`);
+    try { const R = await parseFile(files[i]), L = Array.isArray(R) ? R : R ? [R] : []; if (L.length) L.forEach(P => { P.file = files[i].name; multi.push(P); }); else failed.push(files[i].name); }
+    catch(err){ failed.push(files[i].name); if (/load/.test(err.message)){ toast("PDFの読み取り部品を読み込めませんでした。ネットにつないでもう一度試してください。","warn"); return; } }
+  }
+  if (!multi.length){ toast("どのファイルからも選手を読み取れませんでした。","warn"); return; }
+  multi.sort((a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (parseHMS(a.firstStart) ?? 1e9) - (parseHMS(b.firstStart) ?? 1e9));
+  importPrev = {multi, failed}; armed = null; tab = "start"; renderPane();
+  document.querySelector(".importcard")?.scrollIntoView({block:"nearest", behavior:"smooth"});
+  toast(`${multi.length} レースを読み取りました。確認して作成してください`);
+}
+async function importFile(f){
+  toast("読み込み中…");
+  try {
+    let P;
+    P = await parseFile(f);
+    if (Array.isArray(P)){
+      if (P.length > 1){
+        P.forEach(m => m.file = f.name);
+        P.sort((a,b) => (a.date||"9999").localeCompare(b.date||"9999") || (parseHMS(a.firstStart) ?? 1e9) - (parseHMS(b.firstStart) ?? 1e9));
+        importPrev = {multi:P, failed:[]}; armed = null; tab = "start"; renderPane();
+        document.querySelector(".importcard")?.scrollIntoView({block:"nearest", behavior:"smooth"});
+        toast(`${P.length} レースを読み取りました。確認して作成してください`); return;
+      }
+      P = P[0];
+    }
+    if (!P){ toast("選手を読み取れませんでした。ファイルの形式を確認してください。","warn"); return; }
+    importPrev = P; armed = null; tab = "start"; renderPane();
+    document.querySelector(".importcard")?.scrollIntoView({block:"nearest", behavior:"smooth"});
+    toast(`${P.athletes.length} 名を読み取りました。内容を確認して作成してください`);
+  } catch(err){
+    toast(/load/.test(err.message) ? "PDFの読み取り部品を読み込めませんでした。ネットにつないでもう一度試してください。" : "このファイルは読み取れませんでした。","warn");
+  }
+}
+function applyImportAll(){
+  const M = importPrev?.multi; if (!M) return;
+  const made = M.map(P => makeRace(P, (P.name||"").trim() || `スタートリスト ${P.athletes.length}名`, P.athletes.map(a => ({bib:a.bib, name:a.name, cat:a.cat||"", club:a.club||"", start:a.start||"", code:a.code||"", fis:a.fis||"", ja:a.ja||""}))));
+  save();   // keep any edits to the race that was open
+  made.forEach(r => { applyJa(r.athletes); DB.races[r.id] = r; });
+  const first = sortedRaces().find(r => made.includes(r)) || made[0];
+  DB.cur = first.id; S = first;
+  // drop the sample race once real races exist
+  Object.values(DB.races).forEach(r => { if (r.sample) delete DB.races[r.id]; });
+  resetUI(); importPrev = null; save(); renderAll();
+  toast(`${made.length} レースを作成しました。上のレース名から切り替えられます`);
+}
+function applyImport(mode){
+  const P = importPrev; if (!P) return;
+  const name = ($("#impName")?.value || P.name).trim();
+  const list = P.athletes.map(a => ({bib:a.bib, name:a.name, cat:a.cat||"", club:a.club||"", start:a.start||"", code:a.code||"", fis:a.fis||"", ja:a.ja||""}));
+  applyJa(list);
+  if (P.noTimes){
+    const f = parseHMS(($("#impFirst")?.value||"").trim()), iv = Math.max(1, +($("#impInt")?.value) || 30);
+    if (f != null) list.forEach((a,i) => a.start = secToHMS(f + i*iv));
+  }
+  if (mode === "new"){
+    addRace(makeRace(P, name, list));
+  } else if (mode === "merge"){
+    list.forEach(n => { const ex = athleteOf(n.bib); if (ex) Object.assign(ex, n); else S.athletes.push(n); });
+    S.sample = false;
+  } else {
+    S.athletes = list; S.records = []; S.favs = []; S.point = 0; S.startType = P.startType; S.name = name; S.date = P.date || S.date || ""; S.venue = P.venue || S.venue || ""; S.sample = false;
+    if (P.interval) S.interval = P.interval; if (P.firstStart) S.firstStart = P.firstStart;
+    if (S.splits.length > 1 && S.splits[0] === "中間 5km") S.splits = ["フィニッシュ"];
+  }
+  importPrev = null; bulkText = ""; armed = null; save(); renderAll();
+  toast(mode === "new" ? `「${name}」を作成しました(${list.length} 名)` : mode === "merge" ? `${list.length} 名を追加・更新しました` : `${list.length} 名で置き換えました`);
+}
+function disarmSoon(){ setTimeout(() => { if (armed){ armed = null; renderPane(); } }, 4000); }
+
+$("#pane").addEventListener("click", async e => {
+  const lk = e.target.closest("[data-look]"); if (lk){ lookUp(lk.dataset.look); window.scrollTo({top:0, behavior:"smooth"}); return; }
+  const t = e.target.closest("button"); if (!t) return;
+  const d = t.dataset;
+  if (d.edit){ if (locked()) return; editId = d.edit; targetId = null; buf = ""; renderReadout(); window.scrollTo({top:0, behavior:"smooth"}); toast("新しい番号を入力してください(キー・音声・カメラ)"); return; }
+  if (d.rm){ if (armed === d.rm){ S.records = S.records.filter(r => r.id !== d.rm); armed = null; save(); renderAll(); } else { armed = d.rm; renderPane(); disarmSoon(); } return; }
+  if (d.fav){ S.favs = S.favs.includes(d.fav) ? S.favs.filter(x => x !== d.fav) : [...S.favs, d.fav]; save(); renderPane(); return; }
+  if (d.rs){ resSplit = +d.rs; resLap = null; renderPane(); return; }
+  if (d.rl){ resLap = +d.rl; renderPane(); return; }
+  if (d.st){ S.startType = d.st; save(); renderAll(); return; }
+  if (d.arm){ if (armed === d.arm){ S.athletes.splice(+d.arm.slice(1), 1); armed = null; save(); renderAll(); } else { armed = d.arm; renderPane(); disarmSoon(); } return; }
+  switch (t.id){
+    case "massGo": S.massStart = Date.now(); save(); renderAll(); toast("一斉スタート " + hmsT(S.massStart)); break;
+    case "massSet": { const sec = parseHMS($("#massAt").value.split(".")[0]); if (sec == null){ toast("時刻は 10:00:00 の形で入力してください","warn"); break; } const d0 = new Date(); d0.setHours(0,0,0,0); S.massStart = d0.getTime()+sec*1000; save(); renderAll(); toast("スタート時刻を設定しました"); break; }
+    case "genGo": { const f = parseHMS($("#genFirst").value), iv = Math.max(1, +$("#genInt").value||30); if (f == null){ toast("先頭スタートは 10:00:00 の形で","warn"); break; } S.interval = iv; S.firstStart = secToHMS(f); S.athletes.forEach((a,i) => a.start = secToHMS(f + i*iv)); save(); renderAll(); toast(`${S.athletes.length} 名に ${iv} 秒間隔で時刻を振りました`); break; }
+    case "addAth": { const max = S.athletes.reduce((m,a) => Math.max(m, +a.bib||0), 0); const last = S.athletes[S.athletes.length-1]; const ls = parseHMS(last?.start); S.athletes.push({bib:String(max+1), name:"", cat:"", start: ls!=null?secToHMS(ls+30):""}); save(); renderPane(); break; }
+    case "bulkFile": case "raceImport": if (t.id === "raceImport"){ tab = "start"; renderPane(); } $("#bulkIn").value = ""; $("#bulkIn").click(); break;
+    case "bulkParse": { const P = parseTable(bulkText); if (!P){ toast("読み取れる行がありません","warn"); break; } importPrev = P; renderPane(); toast(`${P.athletes.length} 名を読み取りました`); break; }
+    case "impNew": applyImport("new"); break;
+    case "impAll": applyImportAll(); break;
+    case "impMerge": applyImport("merge"); break;
+    case "impRep": if (armed === "impRep"){ applyImport("replace"); } else { armed = "impRep"; renderPane(); disarmSoon(); } break;
+    case "impCancel": importPrev = null; armed = null; renderPane(); break;
+    case "favAdd": { const add = S.athletes.filter(a => a.cat === favCat).map(a => a.bib); S.favs = [...new Set([...S.favs, ...add])]; save(); renderPane(); toast(`${favCat} の ${add.length} 名に★を付けました`); break; }
+    case "favClear": S.favs = []; save(); renderPane(); break;
+    case "raceNew": newForm = true; renderPane(); $("#nrName")?.focus(); break;
+    case "nrCancel": newForm = false; renderPane(); break;
+    case "nrCreate": {
+      const name = ($("#nrName").value || "").trim() || "新しいレース", type = $("#nrType").value, first = normTime($("#nrFirst").value);
+      const r = blankRace(name, S); r.date = $("#nrDate").value || todayStr(); r.venue = ($("#nrVenue").value || "").trim();
+      r.startType = type; r.firstStart = first || "10:00:00"; r.interval = Math.max(1, +$("#nrInt").value || 30);
+      if (type === "mass" && first){ const d = new Date(r.date + "T00:00:00"); r.massStart = d.getTime() + parseHMS(first)*1000; }
+      Object.values(DB.races).forEach(x => { if (x.sample) delete DB.races[x.id]; });
+      newForm = false; lastClub = ""; lastCat = ""; addRace(r); tab = "start"; renderAll();
+      document.querySelector(".views").scrollIntoView({behavior:"smooth"}); setTimeout(() => $("#maName")?.focus(), 300);
+      toast(`「${name}」を作りました。選手を入力してください`); break; }
+    case "bbAdd": {
+      const list = parseBibList($("#bbRange").value).sort((a,b) => a - b), cat = ($("#bbCat").value || "").trim();
+      if (!list.length){ toast("番号が読み取れません。例:1-50, 101-120","warn"); $("#bbRange").focus(); break; }
+      const add = list.filter(b => !athleteOf(b)), skip = list.length - add.length;
+      let next = parseHMS(nextEntry().start); const iv = +S.interval || 30;
+      add.forEach(b => { S.athletes.push({bib:b, name:"", club:"", cat, start: S.startType === "interval" && next != null ? secToHMS(next) : ""}); if (next != null) next += iv; });
+      S.sample = false; bbText = ""; save(); renderAll();
+      toast(`${add.length} 名を追加しました${skip ? `(登録済みの ${skip} 件はそのまま)` : ""}。名前はあとで一覧に入力できます`); break; }
+    case "bbSetCat": {
+      const list = parseBibList($("#bbRange").value), cat = ($("#bbCat").value || "").trim();
+      if (!list.length){ toast("番号が読み取れません。例:1-50, 101-120","warn"); break; }
+      let n = 0; list.forEach(b => { const a = athleteOf(b); if (a){ a.cat = cat; n++; } });
+      save(); renderAll(); toast(`${n} 名のカテゴリを「${cat || "なし"}」にしました${list.length > n ? `(未登録の ${list.length - n} 件は対象外)` : ""}`); break; }
+    case "onlyBlank": onlyBlank = !onlyBlank; renderPane(); break;
+    case "jaAdd": {
+      const {dict, n} = parseJaDict($("#jaText").value);
+      if (!n){ toast("読み取れる行がありません。例:松本聖也 (Matsumoto Seiya)","warn"); break; }
+      DB.ja = Object.assign(DB.ja || {}, dict);
+      let linked = 0; Object.values(DB.races).forEach(r => { linked += applyJa(r.athletes); });
+      jaText = ""; save(); renderAll(); toast(`${n} 名を登録し、${linked} 名に日本語名を結び付けました`); break; }
+    case "maAdd": {
+      const bib = normBib($("#maBib").value), name = ($("#maName").value || "").trim();
+      if (!bib){ toast("ビブ番号を入れてください","warn"); $("#maBib").focus(); break; }
+      if (athleteOf(bib)){ toast(`${bib} はすでに登録されています(${athleteOf(bib).name || "名前なし"})`,"warn"); $("#maBib").select(); break; }
+      if (!name){ toast("名前を入れてください","warn"); $("#maName").focus(); break; }
+      lastClub = ($("#maClub").value || "").trim(); lastCat = ($("#maCat").value || "").trim();
+      S.athletes.push({bib, name, club:lastClub, cat:lastCat, start: S.startType === "interval" ? normTime($("#maStart")?.value) : ""});
+      S.sample = false; save(); renderAll(); setTimeout(() => $("#maName")?.focus(), 0);
+      toast(`${bib} ${name} を追加しました(${S.athletes.length} 名)`); break; }
+    case "raceShare": { const out = exportRace(), ta = $("#recOut"); ta.value = out; ta.hidden = false;
+      if (!(await shareText(out, `BibVox ${S.name}`, `「${S.name}」をコピーしました(${S.athletes.length}人)。LINEなどに貼り付けて送ってください`))){ ta.select(); toast("下の欄を選択してコピーしてください"); } break; }
+    case "recCopy": { const out = exportRecords(), ta = $("#recOut"); ta.value = out; ta.hidden = false;
+      try { await navigator.clipboard.writeText(out); toast(`記録 ${S.records.filter(r => r.bib).length} 件をコピーしました。本部の端末に送ってください`); } catch(err){ ta.select(); toast("下の欄を選択してコピーしてください"); } break; }
+    case "recDl": { try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exportRecords()], {type:"application/json"})); a.download = `BibVox_${(S.name||"race").replace(/[\\/:*?"<>|]/g,"_")}_${(DB.device||"端末").replace(/[\\/:*?"<>|]/g,"_")}.json`; document.body.appendChild(a); a.click(); a.remove(); toast("保存しました"); } catch(err){ toast("この表示では保存できません。コピーを使ってください","warn"); } break; }
+    case "recFile": $("#recFileIn").value = ""; $("#recFileIn").click(); break;
+    case "recParse": { const d = parseRecordsText(recText || $("#recIn").value); if (!d){ toast("BibVoxのデータとして読み取れませんでした。送られた文字を全部貼り付けてください","warn"); break; }
+      if (d.kind === "race"){ recText = ""; importRace(d); break; } mergePrev = previewMerge(d); renderPane(); break; }
+    case "recCancel": mergePrev = null; renderPane(); break;
+    case "recMerge": { if (!mergePrev) break; const {added, dup} = applyMerge(mergePrev); mergePrev = null; recText = ""; S.sample = false; save(); renderAll();
+      toast(`${added} 件を取り込みました${dup ? `(同じ通過 ${dup} 件は1つにまとめました)` : ""}`); break; }
+    case "csvCopy": { const out = csv(); const ta = $("#csvOut"); ta.value = out.slice(1); ta.hidden = false; try { await navigator.clipboard.writeText(out.slice(1)); toast("CSVをコピーしました"); } catch(err){ ta.select(); toast("下の欄を選択してコピーしてください"); } break; }
+    case "csvDl": { try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv()], {type:"text/csv"})); a.download = (S.name||"results").replace(/[\\/:*?"<>|]/g,"_") + ".csv"; document.body.appendChild(a); a.click(); a.remove(); toast("保存しました(保存できない表示ではコピーを使ってください)"); } catch(err){ toast("この表示では保存できません。コピーを使ってください","warn"); } break; }
+    case "clrRec": if (armed === "clrRec"){ S.records = []; armed = null; save(); renderAll(); toast("記録を消去しました"); } else { armed = "clrRec"; renderPane(); disarmSoon(); } break;
+  }
+  if (d.race){ switchRace(d.race); toast(`「${S.name}」に切り替えました`); return; }
+  if (d.delrace){
+    if (armed !== "del" + d.delrace){ armed = "del" + d.delrace; renderPane(); disarmSoon(); return; }
+    const gone = DB.races[d.delrace]; delete DB.races[d.delrace]; armed = null;
+    if (d.delrace === S.id){
+      const rest = Object.values(DB.races).sort((a,b) => (b.created||0) - (a.created||0));
+      if (rest.length){ DB.cur = rest[0].id; S = rest[0]; } else { const r = blankRace("新しいレース", gone); DB.races[r.id] = r; DB.cur = r.id; S = r; }
+      resetUI();
+    }
+    save(); renderAll(); toast(`「${gone?.name||"レース"}」を削除しました`);
+  }
+});
+$("#pane").addEventListener("input", e => {
+  const el = e.target;
+  if (el.id === "bulk"){ bulkText = el.value; return; }
+  if (el.id === "bbRange"){ bbText = el.value; return; }
+  if (el.id === "jaText"){ jaText = el.value; return; }
+  if (el.id === "recIn"){ recText = el.value; return; }
+  if (el.id === "impName" && importPrev){ importPrev.name = el.value; return; }
+  if (el.dataset.mi != null && importPrev?.multi){ importPrev.multi[+el.dataset.mi].name = el.value; return; }
+  if (el.id === "q"){ query = el.value; const pos = el.selectionStart; renderPane(); const q = $("#q"); q.focus(); q.setSelectionRange(pos,pos); return; }
+  if (el.dataset.f){ const a = S.athletes[+el.dataset.i]; if (a){ a[el.dataset.f] = el.dataset.f === "bib" ? el.value.normalize("NFKC").replace(/\D/g,"") : el.value; S.sample = false; save(); renderHeader(); } }
+});
+$("#pane").addEventListener("keydown", e => {
+  if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;   // Enter that confirms Japanese input is not a submit
+  const id = e.target.id || "";
+  if (/^ma/.test(id)){ e.preventDefault(); $("#maAdd")?.click(); }
+  else if (id === "bbRange"){ e.preventDefault(); $("#bbAdd")?.click(); }
+  else if (e.target.dataset?.f === "name"){   // jump to the next name box for quick typing
+    e.preventDefault(); const all = [...document.querySelectorAll('#pane input[data-f="name"]')], k = all.indexOf(e.target);
+    (all[k + 1] || e.target).focus(); all[k + 1]?.select?.();
+  }
+  else if (/^nr/.test(id)){ e.preventDefault(); $("#nrCreate")?.click(); }
+});
+$("#pane").addEventListener("change", e => {
+  const el = e.target;
+  if (el.id === "devName"){ DB.device = el.value.trim(); save(); return; }
+  if (el.dataset.mp != null && mergePrev){ mergePrev.map[+el.dataset.mp] = el.value; return; }
+  if (el.id === "recFileIn"){ const f = el.files[0]; if (f) f.text().then(t => { recText = t; const d = parseRecordsText(t); if (!d){ toast("BibVoxの記録ファイルではありません","warn"); renderPane(); return; } if (d.kind === "race"){ recText = ""; importRace(d); return; } mergePrev = previewMerge(d); renderPane(); }); return; }
+  if (el.id === "bulkIn"){
+    const fs = [...el.files]; if (fs.length) importFiles(fs);
+    return;
+  }
+  if (el.id === "favCat"){ favCat = el.value; return; }
+  const map = {sName:()=>S.name=el.value||"大会", sDate:()=>S.date=el.value, sVenue:()=>S.venue=el.value.trim(), sKey:()=>S.keyTime=el.value, sScale:()=>S.scale=+el.value, sLang:()=>{S.voiceLang=el.value; if(listening){stopVoice(); startVoice();}}, sLat:()=>S.latency=Math.max(0,+el.value||0), sAuto:()=>S.autoCam=el.value==="1",
+    sFis:()=>{ S.fisRace = el.checked; if (S.fisRace && !S.fisCat) S.fisCat = "senior"; },
+    sFisCat:()=>{ S.fisCat = el.value; }, sFisF:()=>{ S.fisF = el.value ? +el.value : null; },
+    sLapKm:()=>{ S.lapKm = Math.max(0, parseFloat(String(el.value).normalize("NFKC")) || 0); },
+    sLaps:()=>{ S.laps = Math.max(1, Math.min(50, parseInt(el.value, 10) || 1)); },
+    sSplits:()=>{ const s = el.value.split(/,|、/).map(x=>x.trim()).filter(Boolean); if (s.length){ S.splits = s; S.point = Math.min(S.point, s.length-1); } }};
+  if (map[el.id]){
+    map[el.id]();
+    if (["sKey","sScale","sLang","sLat","sAuto"].includes(el.id)) Object.values(DB.races).forEach(r => PREF_KEYS.forEach(k => r[k] = S[k]));   // device settings apply to every race
+    save(); renderAll();
+  }
+});
+
+/* ---------- clock ---------- */
+function tick(){
+  const now = Date.now();
+  $("#clock").textContent = hms(now);
+  const m = $("#massRun"), g = $("#topGap");
+  let run = null;   // elapsed of the athlete being entered (or of the race, for a mass start)
+  // Use the time that will actually be saved when 記録 is pressed, so this rank matches the recorded card:
+  // the number fixed to a tapped time, the record being corrected, or the moment the first digit was pressed.
+  const pend = buf && !editId ? ((targetId && pendingList().find(r => r.id === targetId)) || pendingList()[0]) : null;
+  const editRec = buf && editId ? S.records.find(r => r.id === editId) : null;
+  const at = editRec ? editRec.t : pend ? pend.t : (buf && S.keyTime === "first" && bufT) ? bufT : now;
+  if (S.finished) m.textContent = "終了";
+  else if (S.startType === "mass"){ run = S.massStart ? at - S.massStart : null; m.textContent = run != null ? fmtEl(run).replace(/\.\d$/,"") : "未スタート"; }
+  else { const a = buf ? athleteOf(buf) : null; const st = a ? startEpoch(a, at) : null; run = st != null ? at - st : null; m.textContent = run != null ? fmtEl(run).replace(/\.\d$/,"") : "—"; }
+  m.classList.toggle("frozen", at !== now);
+  // live gap to the leader at this point, as if the athlete crossed right now
+  const nextLap = buf ? S.records.filter(r => r.bib === buf && r.split === S.point).length + 1 : Math.max(1, maxLap(S.point));
+  const field = run != null ? resultsFor(S.point, nextLap).filter(x => x.el != null && x.bib !== buf && (!editRec || x.r.id !== editRec.id)) : [];
+  const lead = field[0], lr = $("#liveRank");
+  if (run != null && (buf || S.startType === "mass")){
+    // rank right now: everyone already through this point faster than the current elapsed time is ahead
+    const pos = field.filter(x => x.el < run).length + 1;
+    lr.innerHTML = `<small>${lapsOn() ? esc(pointLabel(S.point, nextLap)) + " " : ""}今なら</small><b>${pos}<i>位/${field.length + 1}</i></b>`; lr.hidden = false;
+    const above = field[pos-2], below = field[pos-1], nb = $("#nbGap");   // athletes who would be just ahead / just behind
+    const t = v => fmtEl(v).replace(/\.\d$/,"");
+    nb.innerHTML = [above && pos > 2 ? `<span class="nb"><small>${pos-1}位と</small><b class="behind">+${t(run - above.el)}</b></span>` : "", below ? `<span class="nb"><small>${pos+1}位と</small><b class="ahead">-${t(below.el - run)}</b></span>` : ""].join("");
+    nb.hidden = !nb.textContent;
+  } else { lr.hidden = true; $("#nbGap").hidden = true; }
+  if (lead){
+    const d = run - lead.el, ahead = d < 0;
+    g.innerHTML = `<small>トップ差</small><b>${ahead ? "-" : "+"}${fmtEl(Math.abs(d)).replace(/\.\d$/,"")}</b>`;
+    g.classList.toggle("ahead", ahead); g.title = `${S.splits[S.point]}のトップ ${lead.bib} ${lead.a?.name || ""} ${fmtEl(lead.el)}`;
+    g.hidden = false;
+  } else g.hidden = true;
+}
+setInterval(tick, 200);
+if (!S.finished) lockScreen();
+
+renderAll(); tick();
+getSampler();
+})();
+</script>
+
+</body>
+</html>
