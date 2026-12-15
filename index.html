@@ -429,7 +429,7 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 /* ---------- state ---------- */
 /* Several races live side by side: DB = {cur, races:{id: race}}. The old single-race key (v1) is migrated once. */
 const KEY2 = "bibvox.v2";
-const PREF_KEYS = ["scale","keyTime","voiceLang","latency","autoCam"];
+const PREF_KEYS = ["scale","keyTime","voiceLang","latency","autoCam","voiceMode"];
 function loadDB(){
   try { const d = JSON.parse(localStorage.getItem(KEY2)); if (d && d.races && d.races[d.cur]) return d; } catch(e){}
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.athletes){ const id = uid(); s.id = id; s.created = s.created || Date.now(); return {cur:id, races:{[id]:s}}; } } catch(e){}
@@ -439,7 +439,7 @@ function save(){ try { DB.races[DB.cur] = S; localStorage.setItem(KEY2, JSON.str
 function blankRace(name, from){
   const r = {id:uid(), created:Date.now(), sample:false, name:name||"新しいレース", date:"", venue:"", startType:"interval", massStart:null, firstStart:"", interval:30,
     splits:["フィニッシュ"], point:0, athletes:[], records:[], favs:[]};
-  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true}[k]);
+  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true, voiceMode:"now"}[k]);
   return r;
 }
 function raceStartSec(r){
@@ -787,13 +787,40 @@ function extractBibs(text){
   t = t.replace(/[〇零一二三四五六七八九十百千]+/g, kanjiToNum);
   return (t.match(/\d{1,5}/g) || []).map(n => String(parseInt(n,10)));
 }
-let rec = null, listening = false, session = 0, stamps = {};
+let rec = null, listening = false, session = 0, stamps = {}, done = {};
 function setVoiceUI(){
   $("#btnVoice").setAttribute("aria-pressed", listening);
   $("#voiceSub").textContent = listening ? "聞き取り中" : "押して開始";
   $("#deck").classList.toggle("listening", listening);
 }
+/* 「合図で記録」mode: a spoken number only goes into the entry box; saying 記録 / OK / 確定 saves it,
+   with the time the cue word was heard (like pressing 記録). */
+const CUE = /記録|きろく|キロク|\bok\b|okay|オーケー|オッケー|確定|かくてい/i;
+let vPend = [];
+const wordMode = () => S.voiceMode === "word";
+function voiceCommitPending(t, shown){
+  const list = vPend.length && vPend[0] === buf ? vPend : (buf ? [buf] : []);
+  vPend = []; buf = ""; bufT = null;
+  if (!list.length){ $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → 番号がありません`; renderReadout(); return; }
+  const tt = t - (Number(S.latency)||0)*1000;
+  list.forEach(b => commitBib(b, tt, "voice"));
+  $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → ${list.join("・")} を記録`;
+}
+function handleVoiceWord(text, t){
+  const shown = esc(text.trim());
+  if (/取り?消し|キャンセル|やり直し|undo/i.test(text)){
+    if (vPend.length || buf){ vPend = []; buf = ""; bufT = null; renderReadout(); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → 入力を消しました`; }
+    else { undoLast(); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → 直前の記録を取り消し`; }
+    return;
+  }
+  const bibs = extractBibs(text);
+  if (/呼び?出|結果/.test(text) && bibs.length){ lookUp(bibs[0]); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → ${bibs[0]} を呼び出し`; return; }
+  if (bibs.length){ vPend = bibs; buf = bibs[0]; bufT = t; renderReadout(); }
+  if (CUE.test(text)) { voiceCommitPending(t, shown); return; }
+  $("#heard").innerHTML = `聞き取り:<b>${shown}</b>` + (bibs.length ? ` → ${bibs.join("・")}(「記録」で確定)` : " → 番号なし");
+}
 function handleVoice(text, t){
+  if (wordMode()) return handleVoiceWord(text, t);
   const shown = esc(text.trim());
   if (/取り?消し|キャンセル|やり直し|undo/i.test(text)){ undoLast(); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → 取り消し`; return; }
   if (/^(タイム|たいむ|time|はい|ハイ)$/i.test(text.trim())){ tapTime(); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → タイムのみ記録`; return; }
@@ -812,9 +839,17 @@ function startVoice(){
     for (let i = e.resultIndex; i < e.results.length; i++){
       const k = session + ":" + i;
       if (!stamps[k]) stamps[k] = Date.now();          // time of first partial word ≈ when the bib was called out
-      const r = e.results[i];
-      if (r.isFinal) handleVoice(r[0].transcript, stamps[k]);
-      else $("#heard").innerHTML = `聞き取り中:<b>${esc(r[0].transcript)}</b>`;
+      const r = e.results[i], tr = r[0].transcript;
+      if (wordMode()){
+        // act on the cue word as soon as it shows up, using that moment as the time
+        if (done[k]) continue;
+        if (CUE.test(tr)){ done[k] = true; handleVoice(tr, Date.now()); }
+        else if (r.isFinal) handleVoice(tr, stamps[k]);
+        else $("#heard").innerHTML = `聞き取り中:<b>${esc(tr)}</b>`;
+        continue;
+      }
+      if (r.isFinal) handleVoice(tr, stamps[k]);
+      else $("#heard").innerHTML = `聞き取り中:<b>${esc(tr)}</b>`;
     }
   };
   rec.onerror = e => {
@@ -823,8 +858,8 @@ function startVoice(){
       toast("マイクが使えません。この表示ではマイクが許可されていないため、ファイル版をブラウザで開いてください。", "warn");
     }
   };
-  rec.onend = () => { if (listening){ session++; stamps = {}; try { rec.start(); } catch(e){} } };
-  try { rec.start(); listening = true; setVoiceUI(); $("#heard").textContent = "例:「23」「ゼッケン百五」「12、15、7」(同時着)「取り消し」"; }
+  rec.onend = () => { if (listening){ session++; stamps = {}; done = {}; try { rec.start(); } catch(e){} } };
+  try { rec.start(); listening = true; setVoiceUI(); $("#heard").textContent = wordMode() ? "例:「23」→「記録」、「12、15」→「記録」(同時着)、「取り消し」" : "例:「23」「ゼッケン百五」「12、15、7」(同時着)「取り消し」"; }
   catch(e){ toast("音声入力を開始できませんでした", "warn"); }
 }
 function stopVoice(){ listening = false; try { rec && rec.stop(); } catch(e){} setVoiceUI(); }
@@ -1316,6 +1351,7 @@ function renderSet(){
     </div>
     <div class="row">
       <div class="field"><label for="sLang">音声の言語</label><select id="sLang"><option value="ja-JP" ${S.voiceLang==="ja-JP"?"selected":""}>日本語</option><option value="en-US" ${S.voiceLang==="en-US"?"selected":""}>English</option></select></div>
+      <div class="field"><label for="sVMode">音声の記録のしかた</label><select id="sVMode"><option value="now" ${S.voiceMode!=="word"?"selected":""}>番号を言ったらすぐ記録</option><option value="word" ${S.voiceMode==="word"?"selected":""}>番号のあと「記録」と言って記録</option></select></div>
       <div class="field"><label for="sLat">音声の遅れ補正(秒)</label><input id="sLat" type="number" step="0.1" min="0" max="3" value="${S.latency}"></div>
       <div class="field"><label for="sAuto">カメラ</label><select id="sAuto"><option value="1" ${S.autoCam?"selected":""}>候補が1件なら自動確定</option><option value="0" ${!S.autoCam?"selected":""}>毎回タップで確定</option></select></div>
     </div>
@@ -1805,7 +1841,7 @@ $("#pane").addEventListener("change", e => {
     return;
   }
   if (el.id === "favCat"){ favCat = el.value; return; }
-  const map = {sName:()=>S.name=el.value||"大会", sDate:()=>S.date=el.value, sVenue:()=>S.venue=el.value.trim(), sKey:()=>S.keyTime=el.value, sScale:()=>S.scale=+el.value, sLang:()=>{S.voiceLang=el.value; if(listening){stopVoice(); startVoice();}}, sLat:()=>S.latency=Math.max(0,+el.value||0), sAuto:()=>S.autoCam=el.value==="1",
+  const map = {sName:()=>S.name=el.value||"大会", sDate:()=>S.date=el.value, sVenue:()=>S.venue=el.value.trim(), sKey:()=>S.keyTime=el.value, sScale:()=>S.scale=+el.value, sLang:()=>{S.voiceLang=el.value; if(listening){stopVoice(); startVoice();}}, sVMode:()=>{S.voiceMode=el.value; vPend=[]; if(listening){stopVoice(); startVoice();}}, sLat:()=>S.latency=Math.max(0,+el.value||0), sAuto:()=>S.autoCam=el.value==="1",
     sFis:()=>{ S.fisRace = el.checked; if (S.fisRace && !S.fisCat) S.fisCat = "senior"; },
     sFisCat:()=>{ S.fisCat = el.value; }, sFisF:()=>{ S.fisF = el.value ? +el.value : null; },
     sLapKm:()=>{ S.lapKm = Math.max(0, parseFloat(String(el.value).normalize("NFKC")) || 0); },
@@ -1813,7 +1849,7 @@ $("#pane").addEventListener("change", e => {
     sSplits:()=>{ const s = el.value.split(/,|、/).map(x=>x.trim()).filter(Boolean); if (s.length){ S.splits = s; S.point = Math.min(S.point, s.length-1); } }};
   if (map[el.id]){
     map[el.id]();
-    if (["sKey","sScale","sLang","sLat","sAuto"].includes(el.id)) Object.values(DB.races).forEach(r => PREF_KEYS.forEach(k => r[k] = S[k]));   // device settings apply to every race
+    if (["sKey","sScale","sLang","sLat","sAuto","sVMode"].includes(el.id)) Object.values(DB.races).forEach(r => PREF_KEYS.forEach(k => r[k] = S[k]));   // device settings apply to every race
     save(); renderAll();
   }
 });
