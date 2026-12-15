@@ -823,7 +823,7 @@ function handleVoiceWord(text, t){
   }
   const bibs = extractBibs(text);
   if (/呼び?出|結果/.test(text) && bibs.length){ lookUp(bibs[0]); $("#heard").innerHTML = `聞き取り:<b>${shown}</b> → ${bibs[0]} を呼び出し`; return; }
-  if (bibs.length){ vPend = bibs; buf = bibs[0]; bufT = t; renderReadout(); }
+  if (bibs.length){ vPend = bibs; buf = bibs[0]; bufT = null; renderReadout(); }   // no fixed time: 経過 keeps running until the cue word
   if (CUE.test(text)) { voiceCommitPending(t, shown); return; }
   $("#heard").innerHTML = `聞き取り:<b>${shown}</b>` + (bibs.length ? ` → ${bibs.join("・")}(「記録」で確定)` : " → 番号なし");
 }
@@ -853,7 +853,12 @@ function startVoice(){
         if (done[k]) continue;
         if (CUE.test(tr)){ done[k] = true; handleVoice(tr, Date.now()); }
         else if (r.isFinal) handleVoice(tr, stamps[k]);
-        else $("#heard").innerHTML = `聞き取り中:<b>${esc(tr)}</b>`;
+        else {
+          // show the number (and its live 経過・順位) while it is still being spoken
+          const bibs = /取り?消し|キャンセル|呼び?出|結果/.test(tr) ? [] : extractBibs(tr);
+          if (bibs.length && (bibs[0] !== buf || bibs.join() !== vPend.join())){ vPend = bibs; buf = bibs[0]; bufT = null; renderReadout(); }
+          $("#heard").innerHTML = `聞き取り中:<b>${esc(tr)}</b>`;
+        }
         continue;
       }
       if (r.isFinal) handleVoice(tr, stamps[k]);
