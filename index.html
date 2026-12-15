@@ -582,6 +582,10 @@ let armed = null, bulkText = "", importPrev = null, favCat = "JPN";
 
 let DB = loadDB();
 if (!DB){ const s = sampleState(); DB = {cur:s.id, races:{[s.id]:s}}; }
+// Names read in kanji/kana belong in 日本語名; 名前 is kept for the romanised name.
+const JA_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+function jaFromName(list){ let n = 0; (list || []).forEach(a => { if (a && a.name && !a.ja && JA_RE.test(a.name)){ a.ja = a.name; a.name = ""; n++; } }); return n; }
+if (!DB.jaMoved){ Object.values(DB.races).forEach(r => jaFromName(r.athletes)); DB.jaMoved = 1; try { localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){} }
 let S = DB.races[DB.cur];
 if (!S.id){ S.id = DB.cur; }
 
@@ -1098,7 +1102,7 @@ function importRace(d){
   r.records = (r.records || []).filter(x => x && isFinite(x.t));
   r.splits = Array.isArray(r.splits) && r.splits.length ? r.splits : ["フィニッシュ"];
   r.point = Math.min(r.point || 0, r.splits.length - 1);
-  applyJa(r.athletes);
+  jaFromName(r.athletes); applyJa(r.athletes);
   Object.values(DB.races).filter(x => x.sample).forEach(x => delete DB.races[x.id]);
   addRace(r); renderAll();
   toast(`「${r.name}」を追加しました(${r.athletes.length}人)。計測するポイントを選んでください`);
@@ -1241,7 +1245,7 @@ function renderImport(){
     h += `<div class="importcard">
       <div class="field"><label for="impName">レース名</label><input id="impName" value="${esc(P.name)}"></div>
       <div class="impmeta"><b>${P.athletes.length} 名</b>${P.venue?` ・ ${esc(P.venue)}`:""}${P.date?` ・ ${esc(P.date)}`:""} ・ ${how}${top?`<br>${top}`:""}</div>
-      <div class="tbl"><table><tbody>${P.athletes.slice(0,3).map(a => `<tr><td class="bibcell">${esc(a.bib)}</td><td>${esc(a.name)}</td><td class="muted">${esc(a.club||"")}</td><td class="muted">${esc(a.cat||"")}</td><td class="num">${esc(a.start||"")}</td></tr>`).join("")}
+      <div class="tbl"><table><tbody>${P.athletes.slice(0,3).map(a => `<tr><td class="bibcell">${esc(a.bib)}</td><td>${esc(a.ja || a.name)}</td><td class="muted">${esc(a.club||"")}</td><td class="muted">${esc(a.cat||"")}</td><td class="num">${esc(a.start||"")}</td></tr>`).join("")}
       ${P.athletes.length>3?`<tr><td colspan="5" class="muted">…ほか ${P.athletes.length-3} 名(最後:${esc(P.athletes[P.athletes.length-1].bib)} ${esc(P.athletes[P.athletes.length-1].name)})</td></tr>`:""}</tbody></table></div>
       ${P.noTimes?`<div class="row"><div class="field"><label for="impFirst">第1スタート(インターバルの場合)</label><input id="impFirst" placeholder="10:00:00" value="${esc(P.firstStart||"")}"></div>
         <div class="field"><label for="impInt">間隔(秒)</label><input id="impInt" type="number" min="1" value="${P.interval||30}"></div></div>
@@ -1290,10 +1294,10 @@ function renderStart(){
   h += `<h3>選手(${S.athletes.length})</h3>`;
   if (cats.length) h += `<div class="row" style="margin-bottom:8px"><div class="field" style="flex:0 1 160px"><label for="favCat">国・カテゴリで★</label><select id="favCat">${cats.map(c => `<option ${c===favCat?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
     <button class="btn" id="favAdd">★を付ける</button><button class="btn" id="favClear">★を全部外す</button><span class="note">★ ${S.favs.length} 名</span></div>`;
-  const blanks = S.athletes.filter(a => !a.name).length;
+  const blanks = S.athletes.filter(a => !a.name && !a.ja).length;
   if (blanks || onlyBlank) h += `<div class="row" style="margin-bottom:8px"><button class="btn ${onlyBlank ? "primary" : ""}" id="onlyBlank">${onlyBlank ? "全員を表示" : `名前未入力だけ表示(${blanks} 名)`}</button><span class="note">名前欄でEnterを押すと、次の名前欄に移ります。</span></div>`;
   h += `<div class="tbl"><table><thead><tr><th>ビブ</th><th>名前</th><th>日本語名</th><th>所属</th><th>国/カテゴリ</th><th>FISコード</th><th>持ち点</th>${S.startType==="interval"?"<th>スタート</th>":""}<th></th></tr></thead><tbody>` +
-    S.athletes.map((a,i) => onlyBlank && a.name ? "" : `<tr><td style="width:70px"><input id="ab${i}" data-i="${i}" data-f="bib" value="${esc(a.bib)}" inputmode="numeric"></td>
+    S.athletes.map((a,i) => onlyBlank && (a.name || a.ja) ? "" : `<tr><td style="width:70px"><input id="ab${i}" data-i="${i}" data-f="bib" value="${esc(a.bib)}" inputmode="numeric"></td>
       <td><input id="an${i}" data-i="${i}" data-f="name" value="${esc(a.name)}" placeholder="名前を入力"></td>
       <td style="min-width:7em"><input id="aj${i}" data-i="${i}" data-f="ja" value="${esc(a.ja||"")}" placeholder="例:山田太郎"></td>
       <td><input id="al${i}" data-i="${i}" data-f="club" value="${esc(a.club||"")}"></td>
@@ -1602,6 +1606,7 @@ function parseJPItems(pages){
   }).filter(Boolean);
 }
 function finishImport(P){
+  jaFromName(P.athletes);
   const st = P.athletes.map(a => parseHMS(a.start)).filter(v => v != null);
   if (st.length >= Math.max(1, P.athletes.length * 0.5)){
     const sorted = [...st].sort((a,b) => a-b);
