@@ -340,6 +340,9 @@ details summary{list-style-position:outside}
 .readout .who .tag{line-height:1.2;vertical-align:baseline}
 .readout .who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em!important}
 .readout .bib{white-space:nowrap;overflow-wrap:normal;word-break:keep-all;height:.9em;padding:0;text-align:left}
+/* Fast repeated taps on the keypad must not zoom the page (iOS double-tap zoom) or select text */
+html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
+.keypad,.keypad button,.modes,.mode{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 </style>
 </head>
 <body>
@@ -656,6 +659,7 @@ function keyIn(k){
   renderReadout();
 }
 $("#keypad").addEventListener("click", e => { const b = e.target.closest("button"); if (b) keyIn(b.dataset.k); });
+{ let lastTouch = 0; $("#keypad").addEventListener("touchend", e => { const now = Date.now(); if (now - lastTouch < 350){ e.preventDefault(); const b = e.target.closest("button"); if (b && !b.disabled) keyIn(b.dataset.k); } lastTouch = now; }, {passive:false}); }
 document.addEventListener("keydown", e => {
   if (e.target.matches("input,textarea,select")) return;
   if (/^\d$/.test(e.key)) keyIn(e.key);
