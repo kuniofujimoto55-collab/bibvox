@@ -343,6 +343,11 @@ details summary{list-style-position:outside}
 /* Fast repeated taps on the keypad must not zoom the page (iOS double-tap zoom) or select text */
 html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 .keypad,.keypad button,.modes,.mode{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.restbl .lr{font-family:var(--f-ui,inherit);font-size:.72em;font-weight:500;color:var(--muted);line-height:1.1}
+.laptbl td.n,.laptbl td.n.num{font-size:.95em}
+.laptbl td.rank{font-size:1.3em}
+.laptbl td.bestlap{color:var(--ok,#16794c)}
+.laptbl td.bestlap .lr{color:var(--ok,#16794c);font-weight:700}
 </style>
 </head>
 <body>
@@ -1045,6 +1050,33 @@ function resultsFor(split, lap = 1){
   return rows;
 }
 
+// rank of each athlete's lap time on one lap (fastest lap = 1, equal times share a rank)
+function lapRankMap(split, lap){
+  const rows = resultsFor(split, lap).filter(x => x.lapTime != null).sort((a,b) => a.lapTime - b.lapTime);
+  const m = new Map(); let prevT = null, prevR = 0;
+  rows.forEach((x,i) => { const rk = x.lapTime === prevT ? prevR : i + 1; m.set(x.bib, rk); prevT = x.lapTime; prevR = rk; });
+  return m;
+}
+function renderLapTable(split){
+  const ml = maxLap(split); if (ml < 2) return "";
+  const per = Array.from({length: ml}, (_, k) => { const m = new Map(); resultsFor(split, k + 1).forEach(x => m.set(x.bib, x)); return m; });
+  const lr = Array.from({length: ml}, (_, k) => lapRankMap(split, k + 1));
+  const best = lr.map((m, k) => Math.min(...[...per[k].values()].map(x => x.lapTime).filter(v => v != null)));
+  const bibs = [...new Set(per.flatMap(m => [...m.keys()]))];
+  const prog = b => { for (let k = ml - 1; k >= 0; k--){ const x = per[k].get(b); if (x) return {k, x}; } return {k:-1}; };
+  bibs.sort((a, b) => { const A = prog(a), B = prog(b); return B.k - A.k || (A.x?.rank ?? 1e9) - (B.x?.rank ?? 1e9) || (+a) - (+b); });
+  const head = Array.from({length: ml}, (_, k) => `<th class="n">${distKm(split, k + 1) != null ? fmtKm(distKm(split, k + 1)) : (k + 1) + "周"}<br><small class="muted">ラップ・順位</small></th>`).join("");
+  return `<h3>周回ラップ(${esc(S.splits[split])})</h3><div class="tbl"><table class="restbl laptbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th>${head}<th class="n">合計</th></tr></thead><tbody>` +
+    bibs.map(b => {
+      const P = prog(b), a = athleteOf(b), last = P.x;
+      const cells = per.map((m, k) => { const x = m.get(b); if (!x || x.lapTime == null) return `<td class="n muted">—</td>`;
+        const rk = lr[k].get(b), top = x.lapTime === best[k];
+        return `<td class="n num ${top ? "bestlap" : ""}">${fmtEl(x.lapTime)}<div class="lr">${rk}位</div></td>`; }).join("");
+      return `<tr><td class="rank">${P.k === ml - 1 && last?.rank ? last.rank : `<small class="muted">${P.k + 1}周</small>`}</td><td class="bibcell" data-look="${esc(b)}">${esc(b)}</td>
+        <td>${a ? esc(nmOf(a)) + (a.club ? `<div class="club">${esc(a.club)}</div>` : "") : '<span class="tag warn">未登録</span>'}</td>${cells}<td class="n num">${last && last.el != null ? fmtEl(last.el) : "—"}</td></tr>`;
+    }).join("") + `</tbody></table></div><p class="note">各周のラップタイムと、その周だけのラップ順位です。緑はその周の最速ラップ。順位は最後に通過した周の順位で、周回遅れの選手は通過した周数を表示します。</p>`;
+}
+
 /* ---------- render ---------- */
 function renderHeader(){
   const groups = {}, venueOf = {}; sortedRaces().forEach(r => { const k = r.date || "日付なし"; (groups[k] ||= []).push(r); if (r.venue) venueOf[k] = r.venue; });
@@ -1332,15 +1364,17 @@ function renderRes(){
   const rows = all[resSplit].filter(x => !q || x.bib.includes(q) || (x.a?.name||"").toLowerCase().includes(q) || (x.a?.cat||"").toLowerCase().includes(q) || (x.a?.club||"").toLowerCase().includes(q));
   const notYet = S.athletes.filter(a => !all[resSplit].some(x => x.bib === a.bib)).length;
   const FZ = fisFinal(), FC = S.fisRace && resSplit === FZ.split && resLap === FZ.lap ? fisCalc() : null;
+  const LR = resLap > 1 ? lapRankMap(resSplit, resLap) : null;
   if (FC) h += `<div class="fisbox"><b>FISポイント${FC.final ? "" : "(暫定)"}</b> ペナルティ <b class="num">${FC.pen.toFixed(2)}</b>
     <span class="muted">= 上位5人の持ち点 ${FC.top.map(v => v.toFixed(2)).join(" / ")} から最高・最低を除いた3人の合計 ÷ 3.5 = ${FC.calc.toFixed(2)}${FC.pen !== FC.calc ? `(${FC.cat.label}のため ${FC.pen.toFixed(2)})` : ""} ・ F=${FC.F}</span></div>`;
   if (!rows.length) h += `<div class="empty">このポイントの通過記録はまだありません。</div>`;
-  else h += `<div class="tbl"><table class="restbl"><thead><tr><th>順位</th><th></th><th>ビブ</th><th>選手</th><th>カテゴリ</th><th class="n">タイム</th><th class="n">差</th>${resLap > 1 ? '<th class="n">ラップ</th>' : ""}${FC ? '<th class="n">FISポイント</th><th class="n">レースP</th><th class="n">持ち点</th>' : ""}</tr></thead><tbody>` +
+  else h += `<div class="tbl"><table class="restbl"><thead><tr><th>順位</th><th></th><th>ビブ</th><th>選手</th><th>カテゴリ</th><th class="n">タイム</th><th class="n">差</th>${resLap > 1 ? '<th class="n">ラップ(順位)</th>' : ""}${FC ? '<th class="n">FISポイント</th><th class="n">レースP</th><th class="n">持ち点</th>' : ""}</tr></thead><tbody>` +
     rows.map(x => `<tr class="${x.rank===1?"lead":""} ${x.r.id === S.lastRec ? "justnow" : ""}"><td class="rank">${x.rank ?? "—"}</td>
       <td><button class="star ${S.favs.includes(x.bib)?"on":""}" data-fav="${x.bib}" aria-label="注目に追加">★</button></td>
       <td class="bibcell" data-look="${x.bib}">${x.bib}</td><td>${x.a ? esc(nmOf(x.a)) + ((x.a.ja && x.a.name) || x.a.club ? `<div class="club">${esc([x.a.ja ? x.a.name : "", x.a.club].filter(Boolean).join(" ・ "))}</div>` : "") : '<span class="tag warn">未登録</span>'}</td><td class="muted">${esc(x.a?.cat||"")}</td>
-      <td class="n num">${fmtEl(x.el)}</td><td class="n num behind">${x.rank===1 ? "—" : x.behind != null ? "+"+fmtEl(x.behind) : ""}</td>${resLap > 1 ? `<td class="n num">${fmtEl(x.lapTime)}</td>` : ""}${FC ? (() => { const f = FC.map.get(x.bib), own = ownPts(x.a); return `<td class="n num fispts">${f ? f.pts.toFixed(2) : ""}${f && isFinite(own) && f.pts < own ? ' <span class="tag ok">更新</span>' : ""}</td><td class="n num muted">${f ? f.rp.toFixed(2) : ""}</td><td class="n num muted">${isFinite(own) ? own.toFixed(2) : "—"}</td>`; })() : ""}</tr>`).join("") +
+      <td class="n num">${fmtEl(x.el)}</td><td class="n num behind">${x.rank===1 ? "—" : x.behind != null ? "+"+fmtEl(x.behind) : ""}</td>${resLap > 1 ? `<td class="n num">${x.lapTime != null ? fmtEl(x.lapTime) + `<div class="lr">${LR.get(x.bib) ?? ""}位</div>` : "—"}</td>` : ""}${FC ? (() => { const f = FC.map.get(x.bib), own = ownPts(x.a); return `<td class="n num fispts">${f ? f.pts.toFixed(2) : ""}${f && isFinite(own) && f.pts < own ? ' <span class="tag ok">更新</span>' : ""}</td><td class="n num muted">${f ? f.rp.toFixed(2) : ""}</td><td class="n num muted">${isFinite(own) ? own.toFixed(2) : "—"}</td>`; })() : ""}</tr>`).join("") +
     `</tbody></table></div>`;
+  h += renderLapTable(resSplit);
   if (S.fisRace && !FC) h += `<p class="note">FISポイントは「${esc(pointLabel(FZ.split, FZ.lap))}」の結果で計算します。</p>`;
   h += `<p class="note">未通過 ${notYet} 名。★で注目選手に追加すると、全ポイントの通過タイムと差を上部に常時表示します。</p>`;
   return h;
@@ -1541,8 +1575,9 @@ function csv(){
   S.splits.forEach((_, i) => { for (let L = 1; L <= maxLap(i); L++) cps.push({i, L, d: distKm(i, L)}); });
   cps.sort((a, b) => (a.d ?? (a.L - 1) * 1e4 + a.i) - (b.d ?? (b.L - 1) * 1e4 + b.i) || a.L - b.L || a.i - b.i);
   const res = cps.map(c => { const m = new Map(); resultsFor(c.i, c.L).forEach(x => m.set(x.bib, x)); return m; });
+  const lrs = cps.map(c => c.L > 1 ? lapRankMap(c.i, c.L) : null);
   const head = ["最終順位","ビブ","日本語名","名前","所属","国/カテゴリ","FISコード","持ち点"];
-  cps.forEach(c => { const n = pointLabel(c.i, c.L); head.push(`${n} タイム`, `${n} 順位`, `${n} トップ差`); if (c.L > 1) head.push(`${n} ラップ`); });
+  cps.forEach(c => { const n = pointLabel(c.i, c.L); head.push(`${n} タイム`, `${n} 順位`, `${n} トップ差`); if (c.L > 1) head.push(`${n} ラップ`, `${n} ラップ順位`); });
   if (FCv) head.push("FISポイント", "レースP");
   head.push("レース名", "日付", "場所");
   const bibs = [...new Set(S.records.filter(r => r.bib).map(r => r.bib))];
@@ -1554,7 +1589,7 @@ function csv(){
     const row = [fin?.rank ?? "", b, a?.ja ?? "", a?.name ?? "", a?.club ?? "", a?.cat ?? "", a?.code ?? "", isFinite(ownPts(a)) ? ownPts(a).toFixed(2) : ""];
     cps.forEach((c, k) => { const x = res[k].get(b);
       row.push(x && x.el != null ? fmtEl(x.el) : "", x?.rank ?? "", x && x.el != null ? (x.rank === 1 ? "0:00.0" : "+" + fmtEl(x.behind)) : "");
-      if (c.L > 1) row.push(x && x.lapTime != null ? fmtEl(x.lapTime) : ""); });
+      if (c.L > 1) row.push(x && x.lapTime != null ? fmtEl(x.lapTime) : "", x && x.lapTime != null ? lrs[k].get(b) ?? "" : ""); });
     if (FCv){ const f = FCv.map.get(b); row.push(f ? f.pts.toFixed(2) : "", f ? f.rp.toFixed(2) : ""); }
     row.push(S.name, S.date || "", S.venue || "");
     return row;
