@@ -1117,6 +1117,46 @@ function importRace(d){
   addRace(r); renderAll();
   toast(`「${r.name}」を追加しました(${r.athletes.length}人)。計測するポイントを選んでください`);
 }
+/* Share a race as one link: the race is compressed into the part after #r=, so opening the link
+   (or pasting it into the app) adds the same race with no typing. */
+const APP_URL = /^https?:/.test(location.protocol) && !/claude\.(ai|site)|claudeusercontent/.test(location.host)
+  ? location.origin + location.pathname : "https://kuniofujimoto55-collab.github.io/bibvox/";
+const b64u = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); };
+const unb64u = str => { const s = atob(str.replace(/-/g,"+").replace(/_/g,"/")); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+async function packRace(){
+  const raw = new TextEncoder().encode(exportRace());
+  if (window.CompressionStream){
+    try { const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); return "z" + b64u(z); } catch(e){}
+  }
+  return "j" + b64u(raw);
+}
+async function unpackRace(code){
+  try {
+    const bytes = unb64u(code.slice(1));
+    const raw = code[0] === "z" ? new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()) : bytes;
+    return parseRecordsText(new TextDecoder().decode(raw));
+  } catch(e){ return null; }
+}
+const linkCode = text => (String(text || "").match(/#r=([zj][\w-]+)/) || [])[1];
+async function shareRaceLink(){
+  const link = APP_URL + "#r=" + await packRace();
+  const msg = `BibVox「${S.name}」${S.athletes.length}名のスタートリスト\n${link}`;
+  const ta = $("#recOut"); if (ta){ ta.value = msg; ta.hidden = false; }
+  if (!(await shareText(msg, `BibVox ${S.name}`, `「${S.name}」の共有リンクをコピーしました。LINEなどで送ってください`))) toast("共有できませんでした。設定タブの欄からコピーしてください", "warn");
+}
+// a race received twice (same name, date and start list) is opened, not added again
+function sameRaceAs(r){ return Object.values(DB.races).find(x => x.name === r.name && (x.date||"") === (r.date||"") && x.athletes.length === (r.athletes||[]).length && x.athletes.every((a,i) => a.bib === String(r.athletes[i].bib))); }
+async function receiveText(text){
+  const code = linkCode(text);
+  const d = code ? await unpackRace(code) : parseRecordsText(text);
+  if (!d){ toast("BibVoxの共有データが見つかりませんでした。届いたリンクを長押しでコピーしてから押してください", "warn"); return false; }
+  if (d.kind === "race"){
+    const same = sameRaceAs(d.race);
+    if (same){ save(); DB.cur = same.id; S = same; resetUI(); renderAll(); toast(`「${same.name}」はもう入っています。そのレースに切り替えました`); return true; }
+    importRace(d); return true;
+  }
+  mergePrev = previewMerge(d); tab = "set"; renderPane(); return true;
+}
 async function shareText(text, title, okMsg){
   try { if (navigator.share && matchMedia("(pointer:coarse)").matches){ await navigator.share({title, text}); return true; } } catch(e){ if (e && e.name === "AbortError") return false; }
   try { await navigator.clipboard.writeText(text); toast(okMsg); return true; } catch(e){ return false; }
@@ -1231,6 +1271,8 @@ function renderImport(){
   let h = `<h3>スタートリストを読み込む</h3>
     <div class="row"><button class="btn primary" id="bulkFile">ファイルを選ぶ(PDF・CSV・テキスト)</button>
     <input type="file" id="bulkIn" multiple accept=".pdf,.txt,.csv,.tsv,application/pdf,text/plain,text/csv" hidden></div>
+    <div class="row"><button class="btn" id="raceLink">このレースを共有(リンク)</button><button class="btn" id="pasteRace">共有リンクを貼り付けて読み込む</button></div>
+    <p class="note">「共有」で作ったリンクをLINEで送ると、受け取った人はリンクを長押しでコピーし、ここの「貼り付けて読み込む」を押すだけで同じレースが入ります(Safariでリンクを開いても入ります)。</p>
     <p class="note">大会公式のスタートリストPDF(FIS形式・国内のSAJ形式)、RaceSplitterのCSV、Excelからコピーした表に対応しています。1日分のスタートリストをまとめて選ぶと、レースごとに登録できます。</p>
     <details ${bulkText?"open":""}><summary class="note" style="cursor:pointer">表を貼り付けて読み込む</summary>
     <div class="field" style="margin-top:6px"><label for="bulk">1行に「ビブ, 名前, 国やカテゴリ, スタート時刻」。見出し行があれば列名で判断します</label>
@@ -1797,13 +1839,17 @@ $("#pane").addEventListener("click", async e => {
       S.athletes.push({bib, name, club:lastClub, cat:lastCat, start: S.startType === "interval" ? normTime($("#maStart")?.value) : ""});
       S.sample = false; save(); renderAll(); setTimeout(() => $("#maName")?.focus(), 0);
       toast(`${bib} ${name} を追加しました(${S.athletes.length} 名)`); break; }
-    case "raceShare": { const out = exportRace(), ta = $("#recOut"); ta.value = out; ta.hidden = false;
-      if (!(await shareText(out, `BibVox ${S.name}`, `「${S.name}」をコピーしました(${S.athletes.length}人)。LINEなどに貼り付けて送ってください`))){ ta.select(); toast("下の欄を選択してコピーしてください"); } break; }
+    case "raceLink": await shareRaceLink(); break;
+    case "pasteRace": { let txt = "";
+      try { txt = await navigator.clipboard.readText(); } catch(err){ tab = "set"; renderPane(); document.querySelector("#recIn")?.scrollIntoView({block:"center"}); toast("貼り付けが許可されませんでした。下の欄に貼り付けて「読み込む」を押してください","warn"); break; }
+      await receiveText(txt); break; }
+    case "raceShare": await shareRaceLink(); break;
     case "recCopy": { const out = exportRecords(), ta = $("#recOut"); ta.value = out; ta.hidden = false;
       try { await navigator.clipboard.writeText(out); toast(`記録 ${S.records.filter(r => r.bib).length} 件をコピーしました。本部の端末に送ってください`); } catch(err){ ta.select(); toast("下の欄を選択してコピーしてください"); } break; }
     case "recDl": { try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exportRecords()], {type:"application/json"})); a.download = `BibVox_${(S.name||"race").replace(/[\\/:*?"<>|]/g,"_")}_${(DB.device||"端末").replace(/[\\/:*?"<>|]/g,"_")}.json`; document.body.appendChild(a); a.click(); a.remove(); toast("保存しました"); } catch(err){ toast("この表示では保存できません。コピーを使ってください","warn"); } break; }
     case "recFile": $("#recFileIn").value = ""; $("#recFileIn").click(); break;
-    case "recParse": { const d = parseRecordsText(recText || $("#recIn").value); if (!d){ toast("BibVoxのデータとして読み取れませんでした。送られた文字を全部貼り付けてください","warn"); break; }
+    case "recParse": { const txt = recText || $("#recIn").value; if (linkCode(txt)){ recText = ""; await receiveText(txt); break; }
+      const d = parseRecordsText(txt); if (!d){ toast("BibVoxのデータとして読み取れませんでした。送られた文字を全部貼り付けてください","warn"); break; }
       if (d.kind === "race"){ recText = ""; importRace(d); break; } mergePrev = previewMerge(d); renderPane(); break; }
     case "recCancel": mergePrev = null; renderPane(); break;
     case "recMerge": { if (!mergePrev) break; const {added, dup} = applyMerge(mergePrev); mergePrev = null; recText = ""; S.sample = false; save(); renderAll();
@@ -1909,6 +1955,7 @@ if (!S.finished) lockScreen();
 
 renderAll(); tick();
 getSampler();
+if (linkCode(location.hash)){ const h = location.hash; try { history.replaceState(null, "", location.pathname + location.search); } catch(e){} receiveText(h); }
 })();
 </script>
 
