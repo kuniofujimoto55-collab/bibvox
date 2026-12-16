@@ -361,6 +361,10 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 .anatbl td.rank{font-size:1.3em}
 .anatbl td.n,.anatbl td.n.num{font-size:.95em}
 .favmark{color:var(--fav);margin-right:3px}
+.clubtbl td,.clubtbl td.n,.clubtbl td.n.num{font-size:.9em}
+.sectbl td.worstsec{color:var(--accent)}
+.sectbl td.worstsec .lr{color:var(--accent);font-weight:700}
+.sectbl td.pathcell{font-size:.85em;color:var(--muted);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -1160,6 +1164,55 @@ function anaData(){
   return {o, rows, fin: finE, win, top5, clubRows, cmp, notMine, notOff, med};
 }
 let resView = "own", anaFilter = "all", offText = "";
+/* Sector analysis from this phone's own passing times (every point and lap), with the official finish
+   time as the last checkpoint when it has been loaded. Each sector is compared with the average sector
+   time of the top 5 at the finish, as in the team's analysis reports. */
+function sectorData(){
+  const cps = [];
+  S.splits.forEach((_, i) => { for (let L = 1; L <= maxLap(i); L++) cps.push({i, L, d: distKm(i, L)}); });
+  cps.sort((a, b) => (a.d ?? (a.L - 1) * 1e4 + a.i) - (b.d ?? (b.L - 1) * 1e4 + b.i) || a.L - b.L || a.i - b.i);
+  const off = S.official && S.official.rows.some(r => r.el != null) ? new Map(S.official.rows.filter(r => r.el != null).map(r => [r.bib, r])) : null;
+  const lastSp = S.splits.length - 1;
+  // the finish: official time if loaded (replaces this phone's finish passes), else own last finish pass
+  const finLap = Math.max(+S.laps || 1, 1);      // the real finish is the last lap at the last point
+  const points = cps.filter(c => !(off && c.i === lastSp && c.L >= finLap));
+  const el = points.map(c => { const m = new Map(); resultsFor(c.i, c.L).forEach(x => { if (x.el != null) m.set(x.bib, x.el); }); return m; });
+  let finish;
+  if (off){ finish = new Map([...off].map(([b, r]) => [b, r.el])); }
+  else if (points.length){ finish = el[el.length - 1]; points.pop(); el.pop(); }
+  if (!finish || !points.length) return null;          // needs at least one intermediate point and a finish
+  const labels = [...points.map(c => pointLabel(c.i, c.L)), "フィニッシュ"];
+  const T = [...el, finish];                            // elapsed at each checkpoint
+  const order = [...finish].sort((a, b) => a[1] - b[1]).map(([b]) => b);
+  const finRank = new Map(order.map((b, i) => [b, off?.get(b)?.rank ?? i + 1]));
+  const top5 = order.slice(0, 5);
+  const secs = T.map((m, k) => { const out = new Map(); m.forEach((v, b) => { const prev = k ? T[k-1].get(b) : 0; if (prev != null) out.set(b, v - prev); }); return out; });
+  const base = secs.map(m => { const v = top5.map(b => m.get(b)).filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; });
+  const srank = secs.map(m => { const L = [...m].sort((a, b) => a[1] - b[1]); return new Map(L.map(([b], i) => [b, i + 1])); });
+  const prank = T.map(m => { const L = [...m].sort((a, b) => a[1] - b[1]); return new Map(L.map(([b], i) => [b, i + 1])); });
+  const bibs = [...new Set(T.slice(0, -1).flatMap(m => [...m.keys()]))].sort((a, b) => (finRank.get(a) ?? 1e9) - (finRank.get(b) ?? 1e9));
+  return {labels, T, secs, base, srank, prank, bibs, finRank, off: !!off};
+}
+function renderSectors(filter){
+  const D = sectorData(); if (!D) return "";
+  const {labels, secs, base, srank, prank, bibs, finRank} = D;
+  const names = labels.map((l, k) => `${k ? labels[k-1] : "スタート"}→${l}`);
+  const sg = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+  const show = bibs.filter(filter);
+  let h = `<h3>区間分析(自分の計測${D.off ? "+公式フィニッシュ" : ""})</h3>
+    <p class="note">区間ごとのタイムを、ゴール順トップ5の平均区間タイムと比べて何％遅いか。下の数字は区間順位。いちばん遅れた区間をオレンジで示します。右端は通過順位の推移。</p>
+    <div class="tbl"><table class="restbl laptbl sectbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th>${names.map(n => `<th class="n">${esc(n)}</th>`).join("")}<th>通過順位</th></tr></thead><tbody>` +
+    show.map(b => {
+      const a = athleteOf(b), ps = secs.map((m, k) => m.has(b) && base[k] ? (m.get(b) / base[k] - 1) * 100 : null);
+      const worst = ps.reduce((wi, v, k) => v != null && (wi < 0 || v > ps[wi]) ? k : wi, -1);
+      const cells = secs.map((m, k) => m.has(b) ? `<td class="n num ${k === worst && ps.filter(v => v != null).length > 1 ? "worstsec" : ""}">${fmtEl(m.get(b))}<div class="lr">${ps[k] != null ? sg(ps[k]) + " ・ " : ""}${srank[k].get(b)}位</div></td>` : `<td class="n muted">—</td>`).join("");
+      const path = prank.map(m => m.get(b) ?? "—").join("→");
+      return `<tr><td class="rank">${finRank.get(b) ?? "—"}</td><td class="bibcell" data-look="${esc(b)}">${esc(b)}</td><td>${a ? esc(nmOf(a)) + (a.club ? `<div class="club">${esc(a.club)}</div>` : "") : '<span class="tag warn">未登録</span>'}</td>${cells}<td class="num pathcell">${path}</td></tr>`;
+    }).join("") + `</tbody></table></div>`;
+  const miss = D.finRank.size - bibs.length;
+  if (miss > 0) h += `<p class="note">途中の計測がない ${miss} 名は表に出していません。</p>`;
+  return h;
+}
 function renderAna(){
   let h = `<h3>公式結果を読み込む</h3>
     <div class="row"><button class="btn primary" id="offFile">リザルトPDF・CSVを選ぶ</button><input type="file" id="offIn" accept=".pdf,.csv,.txt,application/pdf,text/csv,text/plain" hidden>
@@ -1169,7 +1222,7 @@ function renderAna(){
     <div class="row" style="margin-top:8px"><button class="btn" id="offParse">貼り付けた結果を読み込む</button></div></details>
     <p class="note">紙のリザルトの写真やWebの結果は、Claudeに送ると読み取って、ここに読み込めるリンクにします。</p>`;
   const A = anaData();
-  if (!A) return h + `<div class="empty">まだ公式結果がありません。</div>`;
+  if (!A){ const sx = renderSectors(() => true); return h + (sx || `<div class="empty">まだ公式結果がありません。</div>`); }
   const {o, rows, fin, win, top5, clubRows, cmp} = A;
   const ds = o.rows.length - fin.length, w = fin[0];
   const nm = r => r.a ? esc(nmOf(r.a)) : `<span class="tag warn">未登録</span>`;
@@ -1191,7 +1244,8 @@ function renderAna(){
       <td class="n num">${r.el != null ? fmtEl(r.el) + `<div class="lr">${r.gap ? "+" + fmtEl(r.gap) : "トップ"}</div>` : "—"}</td>
       <td class="n num">${r.el != null && r.rank !== 1 ? sg(r.pw) : ""}</td><td class="n num">${r.el != null ? sg(r.p5) : ""}</td>
       ${hasOwn ? `<td class="n num ${r.d != null && Math.abs(r.d) >= 1000 ? "warnc" : ""}">${r.d != null ? (r.d >= 0 ? "+" : "") + (r.d/1000).toFixed(1) + "秒" : "—"}</td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
-  h += `<h3>所属別</h3><div class="tbl"><table class="restbl"><thead><tr><th>所属</th><th class="n">完走</th><th class="n">最上位</th><th class="n">10位以内</th><th class="n">30位以内</th><th class="n">中央値(優勝比)</th></tr></thead><tbody>` +
+  h += renderSectors(b => { const r = rows.find(x => x.bib === b), a = athleteOf(b); return anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(b) : (a?.club || "(所属なし)") === anaFilter.slice(2)); });
+  h += `<h3>所属別</h3><div class="tbl"><table class="restbl anatbl clubtbl"><thead><tr><th>所属</th><th class="n">完走</th><th class="n">最上位</th><th class="n">10位以内</th><th class="n">30位以内</th><th class="n">中央値(優勝比)</th></tr></thead><tbody>` +
     clubRows.map(c => `<tr><td>${esc(c.club)}</td><td class="n num">${c.n}</td><td class="n num">${c.best}位</td><td class="n num">${c.top10 || ""}</td><td class="n num">${c.top30 || ""}</td><td class="n num">${sg(c.med)}</td></tr>`).join("") + `</tbody></table></div>`;
   if (hasOwn){
     const ds2 = cmp.map(r => r.d), mean = ds2.reduce((s,v) => s+v, 0) / ds2.length, big = cmp.filter(r => Math.abs(r.d) >= 1000);
