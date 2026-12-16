@@ -442,7 +442,7 @@ function save(){ try { DB.races[DB.cur] = S; localStorage.setItem(KEY2, JSON.str
 function blankRace(name, from){
   const r = {id:uid(), created:Date.now(), sample:false, name:name||"新しいレース", date:"", venue:"", startType:"interval", massStart:null, firstStart:"", interval:30,
     splits:["フィニッシュ"], point:0, athletes:[], records:[], favs:[]};
-  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true, voiceMode:"now"}[k]);
+  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true, voiceMode:"word"}[k]);
   return r;
 }
 function raceStartSec(r){
@@ -588,6 +588,7 @@ if (!DB){ const s = sampleState(); DB = {cur:s.id, races:{[s.id]:s}}; }
 // Names read in kanji/kana belong in 日本語名; 名前 is kept for the romanised name.
 const JA_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
 function jaFromName(list){ let n = 0; (list || []).forEach(a => { if (a && a.name && !a.ja && JA_RE.test(a.name)){ a.ja = a.name; a.name = ""; n++; } }); return n; }
+if (!DB.vmWord){ Object.values(DB.races).forEach(r => r.voiceMode = "word"); DB.vmWord = 1; try { localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){} }
 if (!DB.jaMoved){ Object.values(DB.races).forEach(r => jaFromName(r.athletes)); DB.jaMoved = 1; try { localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){} }
 let S = DB.races[DB.cur];
 if (!S.id){ S.id = DB.cur; }
@@ -805,7 +806,7 @@ function setVoiceUI(){
    with the time the cue word was heard (like pressing 記録). */
 const CUE = /記録|きろく|キロク|\bok\b|okay|オーケー|オッケー|確定|かくてい/i;
 let vPend = [];
-const wordMode = () => S.voiceMode === "word";
+const wordMode = () => S.voiceMode !== "now";
 function voiceCommitPending(t, shown){
   const list = vPend.length && vPend[0] === buf ? vPend : (buf ? [buf] : []);
   vPend = []; buf = ""; bufT = null;
@@ -1364,7 +1365,7 @@ function renderSet(){
     </div>
     <div class="row">
       <div class="field"><label for="sLang">音声の言語</label><select id="sLang"><option value="ja-JP" ${S.voiceLang==="ja-JP"?"selected":""}>日本語</option><option value="en-US" ${S.voiceLang==="en-US"?"selected":""}>English</option></select></div>
-      <div class="field"><label for="sVMode">音声の記録のしかた</label><select id="sVMode"><option value="now" ${S.voiceMode!=="word"?"selected":""}>番号を言ったらすぐ記録</option><option value="word" ${S.voiceMode==="word"?"selected":""}>番号のあと「記録」と言って記録</option></select></div>
+      <div class="field"><label for="sVMode">音声の記録のしかた</label><select id="sVMode"><option value="word" ${S.voiceMode!=="now"?"selected":""}>番号のあと「記録」と言って記録</option><option value="now" ${S.voiceMode==="now"?"selected":""}>番号を言ったらすぐ記録</option></select></div>
       <div class="field"><label for="sLat">音声の遅れ補正(秒)</label><input id="sLat" type="number" step="0.1" min="0" max="3" value="${S.latency}"></div>
       <div class="field"><label for="sAuto">カメラ</label><select id="sAuto"><option value="1" ${S.autoCam?"selected":""}>候補が1件なら自動確定</option><option value="0" ${!S.autoCam?"selected":""}>毎回タップで確定</option></select></div>
     </div>
