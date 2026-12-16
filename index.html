@@ -348,6 +348,19 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 .laptbl td.rank{font-size:1.3em}
 .laptbl td.bestlap{color:var(--ok,#16794c)}
 .laptbl td.bestlap .lr{color:var(--ok,#16794c);font-weight:700}
+.resview{margin-bottom:6px}
+.anacards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+@media (min-width:700px){.anacards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.anacards>div{border:1px solid var(--line);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.anacards small{color:var(--muted);font-size:.78em}
+.anacards b{font-family:var(--f-num);font-size:1.45em;line-height:1.1}
+.anacards b i{font-style:normal;font-size:.6em;margin-left:2px}
+.anacards span{font-size:.8em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.anatbl td.warnc{color:var(--warn);font-weight:700}
+.seg select{flex:1;min-width:0}
+.anatbl td.rank{font-size:1.3em}
+.anatbl td.n,.anatbl td.n.num{font-size:.95em}
+.favmark{color:var(--fav);margin-right:3px}
 </style>
 </head>
 <body>
@@ -1077,6 +1090,118 @@ function renderLapTable(split){
     }).join("") + `</tbody></table></div><p class="note">各周のラップタイムと、その周だけのラップ順位です。緑はその周の最速ラップ。順位は最後に通過した周の順位で、周回遅れの選手は通過した周数を表示します。</p>`;
 }
 
+/* ---------- official results & race analysis ----------
+   S.official = {rows:[{rank, bib, el, status}], src, at}. Rows come from a results PDF, pasted text/CSV,
+   or a link made from a photo. Analysis compares each finisher with the winner and the top-5 average,
+   sums up schools, and checks this phone's own finish times against the official ones. */
+const STATUS_RE = /^(DS|DNS|DNF|DSQ|DQ|LAP|LAPPED|OVT|DNQ)$/i;
+const ELT_RE = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[.,](\d{1,2})$/;
+function parseElt(t){ const m = String(t||"").trim().match(ELT_RE); if (!m) return null; return ((+(m[1]||0))*3600 + (+m[2])*60 + (+m[3]))*1000 + Math.round(+("0." + m[4]) * 1000); }
+function parseResultsText(text){
+  const rows = [], seen = new Set();
+  String(text||"").normalize("NFKC").split(/\r?\n/).forEach(line => {
+    const tk = line.replace(/[,\t;]/g, " ").trim().split(/\s+/).filter(Boolean); if (tk.length < 2) return;
+    const st = tk.find(x => STATUS_RE.test(x)), ti = tk.findIndex(x => ELT_RE.test(x));
+    if (ti < 0 && !st) return;
+    let rank = null, bib = null;
+    if (/^\d{1,4}\.?$/.test(tk[0]) && /^\d{1,4}$/.test(tk[1]) && !st){ rank = parseInt(tk[0]); bib = tk[1]; }
+    else if (STATUS_RE.test(tk[0]) && /^\d{1,4}$/.test(tk[1])) bib = tk[1];
+    else if (/^\d{1,4}$/.test(tk[0])) bib = tk[0];
+    if (!bib || seen.has(bib)) return; seen.add(bib);
+    rows.push({rank, bib: String(+bib), el: st ? null : parseElt(tk[ti]), status: st ? st.toUpperCase() : ""});
+  });
+  // ranks missing (pasted times only): order by time
+  if (rows.length && rows.every(r => r.rank == null)) rows.filter(r => r.el != null).sort((a,b) => a.el - b.el).forEach((r,i) => r.rank = i + 1);
+  return rows.filter(r => r.el != null || r.status);
+}
+async function readResultsFile(f){
+  const name = (f.name || "").toLowerCase();
+  if (name.endsWith(".pdf") || f.type === "application/pdf"){
+    const pages = await pdfPages(await f.arrayBuffer());
+    return parseResultsText(pages.map(items => pdfLines(items).map(l => l.text).join("\n")).join("\n"));
+  }
+  return parseResultsText(await f.text());
+}
+function setOfficial(rows, src){
+  S.official = {rows, src, at: Date.now()}; S.sample = false; save();
+  const fin = rows.filter(r => r.el != null).length, unk = rows.filter(r => !athleteOf(r.bib)).length;
+  toast(`公式結果 ${fin} 名${rows.length - fin ? `(DS など ${rows.length - fin} 名)` : ""}を読み込みました${unk ? `。スタートリストにない番号 ${unk}` : ""}`);
+}
+function exportResults(r){
+  const o = r.official; if (!o) return null;
+  return JSON.stringify({app:"BibVox", kind:"results", v:1, race:{name:r.name, date:r.date||"", venue:r.venue||""}, rows:o.rows.map(x => [x.rank ?? "", x.bib, x.el ?? "", x.status || ""]), src:o.src || ""});
+}
+function receiveResults(d){
+  const rows = d.rows.map(([rank, bib, el, status]) => ({rank: rank === "" ? null : +rank, bib: String(bib), el: el === "" ? null : +el, status: status || ""}));
+  let r = Object.values(DB.races).find(x => x.name === d.race.name && (x.date||"") === (d.race.date||""));
+  if (!r && d.athletes){ importRace({race: Object.assign({}, d.race, {athletes: d.athletes})}, true); r = S; }
+  if (r && r.id !== S.id){ save(); DB.cur = r.id; S = r; resetUI(); }
+  if (!r && !confirmOther(d)) return;
+  setOfficial(rows, d.src || "共有リンク"); tab = "res"; resView = "ana"; renderAll();
+}
+function confirmOther(d){ toast(`「${d.race.name}」がこの端末にないので、今のレース「${S.name}」に入れました`, "warn"); return true; }
+const pct = (el, base) => (el / base - 1) * 100;
+function anaData(){
+  const o = S.official; if (!o || !o.rows.length) return null;
+  const fin = o.rows.filter(r => r.el != null).sort((a,b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.el - b.el);
+  if (!fin.length) return null;
+  const win = fin[0].el, top5 = fin.slice(0, 5).reduce((s,r) => s + r.el, 0) / Math.min(5, fin.length);
+  // this phone's own finish time for each bib: the last pass at the last point
+  const lastSp = S.splits.length - 1, own = new Map();
+  if (S.records.some(r => r.split === lastSp)){ const L = maxLap(lastSp); resultsFor(lastSp, L).forEach(x => { if (x.el != null) own.set(x.bib, x.el); }); }
+  const rows = o.rows.map(r => ({...r, a: athleteOf(r.bib), gap: r.el != null ? r.el - win : null, pw: r.el != null ? pct(r.el, win) : null, p5: r.el != null ? pct(r.el, top5) : null, own: own.get(r.bib), d: own.has(r.bib) && r.el != null ? own.get(r.bib) - r.el : null}));
+  const finE = rows.filter(r => r.el != null).sort((a,b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.el - b.el);
+  const clubs = {};
+  rows.filter(r => r.el != null).forEach(r => { const c = r.a?.club || "(所属なし)"; (clubs[c] ||= []).push(r); });
+  const med = v => { const s = [...v].sort((a,b) => a-b), n = s.length; return n ? (n % 2 ? s[(n-1)/2] : (s[n/2-1] + s[n/2]) / 2) : null; };
+  const clubRows = Object.entries(clubs).map(([c, L]) => ({club:c, n:L.length, best:Math.min(...L.map(r => r.rank ?? 1e9)), top10:L.filter(r => r.rank <= 10).length, top30:L.filter(r => r.rank <= 30).length, med:med(L.map(r => r.pw))}))
+    .sort((a,b) => a.best - b.best);
+  const cmp = rows.filter(r => r.d != null), notMine = rows.filter(r => r.el != null && !own.has(r.bib)).length, notOff = [...own.keys()].filter(b => !o.rows.some(r => r.bib === b));
+  return {o, rows, fin: finE, win, top5, clubRows, cmp, notMine, notOff, med};
+}
+let resView = "own", anaFilter = "all", offText = "";
+function renderAna(){
+  let h = `<h3>公式結果を読み込む</h3>
+    <div class="row"><button class="btn primary" id="offFile">リザルトPDF・CSVを選ぶ</button><input type="file" id="offIn" accept=".pdf,.csv,.txt,application/pdf,text/csv,text/plain" hidden>
+    <button class="btn" id="pasteRace">共有リンクを貼り付け</button></div>
+    <details ${offText ? "open" : ""}><summary class="note" style="cursor:pointer">結果の表を貼り付けて読み込む(大会サイトからのコピーなど)</summary>
+    <div class="field" style="margin-top:6px"><label for="offPaste">1行に「順位 ビブ … タイム」。DS・DNFも読み取ります</label><textarea id="offPaste" rows="4" placeholder="1 80 01308875 山口 蓮太 早稲田大学 学連 28:09.5 0.0">${esc(offText)}</textarea></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="offParse">貼り付けた結果を読み込む</button></div></details>
+    <p class="note">紙のリザルトの写真やWebの結果は、Claudeに送ると読み取って、ここに読み込めるリンクにします。</p>`;
+  const A = anaData();
+  if (!A) return h + `<div class="empty">まだ公式結果がありません。</div>`;
+  const {o, rows, fin, win, top5, clubRows, cmp} = A;
+  const ds = o.rows.length - fin.length, w = fin[0];
+  const nm = r => r.a ? esc(nmOf(r.a)) : `<span class="tag warn">未登録</span>`;
+  const sg = v => v == null ? "" : (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+  h += `<div class="anacards">
+    <div><small>優勝</small><b>${fmtEl(win)}</b><span>${nm(w)}${w.a?.club ? ` ・ ${esc(w.a.club)}` : ""}</span></div>
+    <div><small>完走</small><b>${fin.length}<i>名</i></b><span>${ds ? `DS・DNF など ${ds} 名` : "&nbsp;"}</span></div>
+    <div><small>トップ5平均</small><b>${fmtEl(top5)}</b><span>優勝 ${sg(pct(top5, win))}</span></div>
+    <div><small>30位</small><b>${fin[29] ? fmtEl(fin[29].el) : "—"}</b><span>${fin[29] ? "優勝 " + sg(fin[29].pw) : "&nbsp;"}</span></div>
+  </div>`;
+  const clubs = clubRows.map(c => c.club);
+  h += `<div class="seg"><button data-af="all" aria-pressed="${anaFilter==="all"}">全員</button><button data-af="fav" aria-pressed="${anaFilter==="fav"}">★注目</button>
+    <select id="anaClub" aria-label="所属で絞り込み"><option value="">所属で絞り込み</option>${clubs.map(c => `<option ${anaFilter==="c:"+c?"selected":""}>${esc(c)}</option>`).join("")}</select></div>`;
+  const show = rows.filter(r => anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(r.bib) : (r.a?.club || "(所属なし)") === anaFilter.slice(2)));
+  const hasOwn = cmp.length > 0;
+  h += `<div class="tbl"><table class="restbl anatbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th><th class="n">タイム・差</th><th class="n">優勝比</th><th class="n">トップ5比</th>${hasOwn ? '<th class="n">自分の計測</th>' : ""}</tr></thead><tbody>` +
+    show.map(r => `<tr class="${r.rank===1?"lead":""}"><td class="rank">${r.el != null ? r.rank ?? "" : `<small class="muted">${esc(r.status)}</small>`}</td>
+      <td class="bibcell" data-look="${esc(r.bib)}">${esc(r.bib)}</td><td>${S.favs.includes(r.bib) ? '<span class="favmark">★</span>' : ""}${nm(r)}${r.a?.club ? `<div class="club">${esc(r.a.club)}</div>` : ""}</td>
+      <td class="n num">${r.el != null ? fmtEl(r.el) + `<div class="lr">${r.gap ? "+" + fmtEl(r.gap) : "トップ"}</div>` : "—"}</td>
+      <td class="n num">${r.el != null && r.rank !== 1 ? sg(r.pw) : ""}</td><td class="n num">${r.el != null ? sg(r.p5) : ""}</td>
+      ${hasOwn ? `<td class="n num ${r.d != null && Math.abs(r.d) >= 1000 ? "warnc" : ""}">${r.d != null ? (r.d >= 0 ? "+" : "") + (r.d/1000).toFixed(1) + "秒" : "—"}</td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
+  h += `<h3>所属別</h3><div class="tbl"><table class="restbl"><thead><tr><th>所属</th><th class="n">完走</th><th class="n">最上位</th><th class="n">10位以内</th><th class="n">30位以内</th><th class="n">中央値(優勝比)</th></tr></thead><tbody>` +
+    clubRows.map(c => `<tr><td>${esc(c.club)}</td><td class="n num">${c.n}</td><td class="n num">${c.best}位</td><td class="n num">${c.top10 || ""}</td><td class="n num">${c.top30 || ""}</td><td class="n num">${sg(c.med)}</td></tr>`).join("") + `</tbody></table></div>`;
+  if (hasOwn){
+    const ds2 = cmp.map(r => r.d), mean = ds2.reduce((s,v) => s+v, 0) / ds2.length, big = cmp.filter(r => Math.abs(r.d) >= 1000);
+    h += `<h3>自分の計測との照らし合わせ</h3><p class="note">${cmp.length} 名を比較:平均 ${(mean/1000 >= 0 ? "+" : "") + (mean/1000).toFixed(2)}秒・最大のずれ ${(Math.max(...ds2.map(Math.abs))/1000).toFixed(1)}秒・1秒以上ずれ ${big.length} 名(表で色付き)。
+      ${A.notMine ? `公式にあって自分の計測にない ${A.notMine} 名。` : ""}${A.notOff.length ? `自分の計測にあって公式にない番号:${A.notOff.map(esc).join("、")}。` : ""}「+」は自分の計測のほうが遅いことを示します。</p>`;
+  }
+  h += `<p class="note">優勝比・トップ5比は、そのタイムが優勝タイム・上位5人の平均タイムより何％遅いか。距離や雪の違いをならして他のレースとも比べられます。結果の出どころ:${esc(o.src || "")}</p>`;
+  return h;
+}
+
 /* ---------- render ---------- */
 function renderHeader(){
   const groups = {}, venueOf = {}; sortedRaces().forEach(r => { const k = r.date || "日付なし"; (groups[k] ||= []).push(r); if (r.venue) venueOf[k] = r.venue; });
@@ -1259,6 +1384,7 @@ async function receiveText(text){
   const d = code ? await unpackRace(code) : parseRecordsText(text);
   if (!d){ toast("BibVoxの共有データが見つかりませんでした。届いたリンクを長押しでコピーしてから押してください", "warn"); return false; }
   if (d.kind === "races"){ importRaces(d); return true; }
+  if (d.kind === "results"){ receiveResults(d); return true; }
   if (d.kind === "race"){
     const same = sameRaceAs(d.race);
     if (same){ save(); DB.cur = same.id; S = same; resetUI(); renderAll(); toast(`「${same.name}」はもう入っています。そのレースに切り替えました`); return true; }
@@ -1277,6 +1403,7 @@ function parseRecordsText(text){
   try { const d = JSON.parse(t.slice(a, b + 1)); if (!d || d.app !== "BibVox") return null;
     if (d.kind === "race") return d.race && Array.isArray(d.race.athletes) ? d : null;
     if (d.kind === "races") return Array.isArray(d.races) && d.races.length ? d : null;
+    if (d.kind === "results") return d.race && Array.isArray(d.rows) ? d : null;
     return Array.isArray(d.records) && Array.isArray(d.points) ? d : null; } catch(e){ return null; }
 }
 function previewMerge(d){
@@ -1344,6 +1471,11 @@ function renderLog(){
     }).join("") + `</tbody></table></div><p class="note">順位と差は、そのポイントを通過した選手の中での現時点のものです。「3位 +0:13.5」は1つ上の3位の選手から13.5秒遅れ、「5位 -0:21.3」は1つ下の5位の選手より21.3秒速いという意味です。番号修正は時刻を保ったまま別の選手に付け替えます。削除は2回押しで確定。</p>`;
 }
 function renderRes(){
+  const sw = `<div class="seg resview"><button data-rv="own" aria-pressed="${resView==="own"}">自分の計測</button><button data-rv="ana" aria-pressed="${resView==="ana"}">公式結果・分析${S.official ? " ●" : ""}</button></div>`;
+  if (resView === "ana") return sw + renderAna();
+  return sw + renderResOwn();
+}
+function renderResOwn(){
   if (resSplit == null || resSplit >= S.splits.length) resSplit = S.splits.length - 1;
   const ml = maxLap(resSplit);
   if (resLap == null || resLap > Math.max(1, ml)) resLap = Math.max(1, ml);
@@ -1793,7 +1925,7 @@ function finishImport(P){
 function loadScript(src){
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("load")); document.head.appendChild(s); });
 }
-async function readPDF(buf){
+async function pdfPages(buf){
   if (!window.pdfjsLib){
     const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
     await loadScript(base + "pdf.min.js");
@@ -1807,6 +1939,10 @@ async function readPDF(buf){
     const tc = await (await doc.getPage(p)).getTextContent();
     pages.push(tc.items.map(i => ({s:i.str, x:i.transform[4], y:i.transform[5], w:i.width})));
   }
+  return pages;
+}
+async function readPDF(buf){
+  const pages = await pdfPages(buf);
   if (isJPList(pages)){ const L = parseJPItems(pages); if (L.length) return L.length === 1 ? L[0] : L; }
   return parseFISItems(pages);
 }
@@ -1896,6 +2032,8 @@ $("#pane").addEventListener("click", async e => {
   if (d.fav){ S.favs = S.favs.includes(d.fav) ? S.favs.filter(x => x !== d.fav) : [...S.favs, d.fav]; save(); renderPane(); return; }
   if (d.rs){ resSplit = +d.rs; resLap = null; renderPane(); return; }
   if (d.rl){ resLap = +d.rl; renderPane(); return; }
+  if (d.rv){ resView = d.rv; renderPane(); return; }
+  if (d.af){ anaFilter = d.af; renderPane(); return; }
   if (d.st){ S.startType = d.st; save(); renderAll(); return; }
   if (d.arm){ if (armed === d.arm){ S.athletes.splice(+d.arm.slice(1), 1); armed = null; save(); renderAll(); } else { armed = d.arm; renderPane(); disarmSoon(); } return; }
   switch (t.id){
@@ -1953,6 +2091,8 @@ $("#pane").addEventListener("click", async e => {
       S.sample = false; save(); renderAll(); setTimeout(() => $("#maName")?.focus(), 0);
       toast(`${bib} ${name} を追加しました(${S.athletes.length} 名)`); break; }
     case "raceLink": await shareRaceLink(); break;
+    case "offFile": $("#offIn").value = ""; $("#offIn").click(); break;
+    case "offParse": { const rows = parseResultsText(offText || $("#offPaste").value); if (!rows.length){ toast("結果の行を読み取れませんでした","warn"); break; } offText = ""; setOfficial(rows, "貼り付け"); renderPane(); break; }
     case "dayLink": await shareDayLink(); break;
     case "pasteRace": { let txt = "";
       try { txt = await navigator.clipboard.readText(); } catch(err){ tab = "set"; renderPane(); document.querySelector("#recIn")?.scrollIntoView({block:"center"}); toast("貼り付けが許可されませんでした。下の欄に貼り付けて「読み込む」を押してください","warn"); break; }
@@ -1990,6 +2130,7 @@ $("#pane").addEventListener("input", e => {
   if (el.id === "bbRange"){ bbText = el.value; return; }
   if (el.id === "jaText"){ jaText = el.value; return; }
   if (el.id === "recIn"){ recText = el.value; return; }
+  if (el.id === "offPaste"){ offText = el.value; return; }
   if (el.id === "impName" && importPrev){ importPrev.name = el.value; return; }
   if (el.dataset.mi != null && importPrev?.multi){ importPrev.multi[+el.dataset.mi].name = el.value; return; }
   if (el.id === "q"){ query = el.value; const pos = el.selectionStart; renderPane(); const q = $("#q"); q.focus(); q.setSelectionRange(pos,pos); return; }
@@ -2008,6 +2149,9 @@ $("#pane").addEventListener("keydown", e => {
 });
 $("#pane").addEventListener("change", e => {
   const el = e.target;
+  if (el.id === "anaClub"){ anaFilter = el.value ? "c:" + el.value : "all"; renderPane(); return; }
+  if (el.id === "offIn"){ const f = el.files[0]; if (!f) return; toast("読み込み中…");
+    readResultsFile(f).then(rows => { if (!rows.length){ toast("結果の行を読み取れませんでした。写真やWebの結果はClaudeに送ってください","warn"); return; } setOfficial(rows, f.name); renderPane(); }).catch(() => toast("このファイルは読み取れませんでした","warn")); return; }
   if (el.id === "devName"){ DB.device = el.value.trim(); save(); return; }
   if (el.dataset.mp != null && mergePrev){ mergePrev.map[+el.dataset.mp] = el.value; return; }
   if (el.id === "recFileIn"){ const f = el.files[0]; if (f) f.text().then(t => { recText = t; const d = parseRecordsText(t); if (!d){ toast("BibVoxの記録ファイルではありません","warn"); renderPane(); return; } if (d.kind === "race"){ recText = ""; importRace(d); return; } mergePrev = previewMerge(d); renderPane(); }); return; }
