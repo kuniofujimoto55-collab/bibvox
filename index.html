@@ -1106,15 +1106,82 @@ function exportRace(){
   ["id","created","sample","favs","lastRec","finished"].forEach(k => delete r[k]);
   return JSON.stringify({app:"BibVox", kind:"race", v:1, from:DB.device || "", race:r});
 }
-function importRace(d){
-  const r = Object.assign(blankRace(d.race.name || "共有されたレース"), d.race, {id:uid(), created:Date.now(), sample:false, favs:[], finished:false});
+/* Several races in one link, kept short enough for a LINE message: athletes become plain arrays,
+   device settings and empty fields are left out. */
+const AF = ["bib","name","ja","club","cat","start","code","fis"];
+function compactRace(r){
+  const o = {};
+  ["name","date","venue","startType","massStart","firstStart","interval","splits","laps","lapKm","fisRace","fisCat","fisF"].forEach(k => { if (r[k] != null && r[k] !== "" && r[k] !== false) o[k] = r[k]; });
+  o.a = r.athletes.map(a => { const row = AF.map(k => a[k] == null ? "" : String(a[k])); while (row.length > 1 && row[row.length-1] === "") row.pop(); return row; });
+  if (r.records.length) o.records = r.records;
+  return o;
+}
+function expandRace(o){
+  const r = Object.assign({}, o); r.athletes = (o.a || []).map(row => { const a = {}; AF.forEach((k,i) => a[k] = row[i] || ""); return a; }); delete r.a;
+  return r;
+}
+function dayRaces(){
+  const all = sortedRaces().filter(r => !r.sample && r.athletes.length);
+  // same event = same venue (several days); without a venue, the same day; otherwise everything
+  if (S.venue) return all.filter(r => (r.venue || "") === S.venue);
+  return S.date ? all.filter(r => (r.date || "") === S.date) : all;
+}
+// v3: athletes shared by several races are written once (p), each race lists [bib, person, start];
+// a bib that follows the previous one and a start that follows the interval are left out.
+const PF = ["name","ja","club","cat","code","fis"];
+function exportRaces(list){
+  const people = [], idx = new Map();
+  const races = list.map(r => {
+    const o = compactRace(r); delete o.a;
+    const t0 = parseHMS(r.firstStart), iv = +r.interval || 0;
+    let prev = null;
+    o.b = r.athletes.map((a, i) => {
+      const row = PF.map(k => a[k] == null ? "" : String(a[k])); while (row.length > 1 && row[row.length-1] === "") row.pop();
+      const key = JSON.stringify(row); let pi = idx.get(key); if (pi == null){ pi = people.length; people.push(row); idx.set(key, pi); }
+      const st = parseHMS(a.start), expect = r.startType === "interval" && t0 != null && iv ? t0 + i*iv : null;
+      const e = [String(a.bib) === String(+prev + 1) && prev != null ? "" : String(a.bib), pi];
+      if (a.start && st !== expect) e.push(a.start);
+      prev = a.bib; return e;
+    });
+    return o;
+  });
+  return JSON.stringify({app:"BibVox", kind:"races", v:3, p:people, races});
+}
+function expandRaces(d){
+  if (d.v !== 3) return d.races.map(expandRace);
+  return d.races.map(o => {
+    const r = Object.assign({}, o); delete r.b;
+    const t0 = parseHMS(o.firstStart), iv = +o.interval || 0;
+    let prev = null;
+    r.athletes = (o.b || []).map((e, i) => {
+      const a = {}; PF.forEach((k,j) => a[k] = (d.p[e[1]] || [])[j] || "");
+      a.bib = e[0] === "" && prev != null ? String(+prev + 1) : String(e[0]); prev = a.bib;
+      a.start = e[2] || (o.startType === "interval" && t0 != null && iv ? secToHMS(t0 + i*iv) : "");
+      return a;
+    });
+    return r;
+  });
+}
+function importRaces(d){
+  let added = 0, had = 0, first = null;
+  expandRaces(d).forEach(r => {
+    const same = sameRaceAs(r);
+    if (same){ had++; first = first || same; return; }
+    importRace({race:r}, true); added++; first = first || S;
+  });
+  if (first){ save(); DB.cur = first.id; S = first; resetUI(); }
+  renderAll();
+  toast(`${added} レースを追加しました${had ? `(${had} レースは入っていたので省きました)` : ""}。画面上のレース名で切り替えられます`);
+}
+function importRace(d, quiet){
+  const r = Object.assign(blankRace(d.race.name || "共有されたレース", S), d.race, {id:uid(), created:Date.now(), sample:false, favs:[], finished:false});
   r.athletes = (r.athletes || []).filter(a => a && a.bib != null).map(a => Object.assign(a, {bib:String(a.bib)}));
   r.records = (r.records || []).filter(x => x && isFinite(x.t));
   r.splits = Array.isArray(r.splits) && r.splits.length ? r.splits : ["フィニッシュ"];
   r.point = Math.min(r.point || 0, r.splits.length - 1);
   jaFromName(r.athletes); applyJa(r.athletes);
   Object.values(DB.races).filter(x => x.sample).forEach(x => delete DB.races[x.id]);
-  addRace(r); renderAll();
+  addRace(r); if (quiet) return; renderAll();
   toast(`「${r.name}」を追加しました(${r.athletes.length}人)。計測するポイントを選んでください`);
 }
 /* Share a race as one link: the race is compressed into the part after #r=, so opening the link
@@ -1123,8 +1190,8 @@ const APP_URL = /^https?:/.test(location.protocol) && !/claude\.(ai|site)|claude
   ? location.origin + location.pathname : "https://kuniofujimoto55-collab.github.io/bibvox/";
 const b64u = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); };
 const unb64u = str => { const s = atob(str.replace(/-/g,"+").replace(/_/g,"/")); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
-async function packRace(){
-  const raw = new TextEncoder().encode(exportRace());
+async function packRace(json){
+  const raw = new TextEncoder().encode(json || exportRace());
   if (window.CompressionStream){
     try { const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); return "z" + b64u(z); } catch(e){}
   }
@@ -1138,6 +1205,15 @@ async function unpackRace(code){
   } catch(e){ return null; }
 }
 const linkCode = text => (String(text || "").match(/#r=([zj][\w-]+)/) || [])[1];
+async function shareDayLink(){
+  const list = dayRaces();
+  if (!list.length){ toast("共有できるレースがありません","warn"); return; }
+  const link = APP_URL + "#r=" + await packRace(exportRaces(list));
+  const md = d => d ? d.replace(/^\d{4}-0?(\d+)-0?(\d+)$/,"$1/$2") + " " : "";
+  const msg = `BibVox ${S.venue ? S.venue + " " : ""}全${list.length}レースのスタートリスト\n${list.map(r => "・" + md(r.date) + r.name).join("\n")}\n${link}`;
+  const ta = $("#recOut"); if (ta){ ta.value = msg; ta.hidden = false; }
+  if (!(await shareText(msg, "BibVox スタートリスト", `${list.length} レース分の共有リンクをコピーしました。LINEなどで送ってください`))) toast("共有できませんでした","warn");
+}
 async function shareRaceLink(){
   const link = APP_URL + "#r=" + await packRace();
   const msg = `BibVox「${S.name}」${S.athletes.length}名のスタートリスト\n${link}`;
@@ -1150,6 +1226,7 @@ async function receiveText(text){
   const code = linkCode(text);
   const d = code ? await unpackRace(code) : parseRecordsText(text);
   if (!d){ toast("BibVoxの共有データが見つかりませんでした。届いたリンクを長押しでコピーしてから押してください", "warn"); return false; }
+  if (d.kind === "races"){ importRaces(d); return true; }
   if (d.kind === "race"){
     const same = sameRaceAs(d.race);
     if (same){ save(); DB.cur = same.id; S = same; resetUI(); renderAll(); toast(`「${same.name}」はもう入っています。そのレースに切り替えました`); return true; }
@@ -1167,6 +1244,7 @@ function parseRecordsText(text){
   if (a < 0 || b < a) return null;
   try { const d = JSON.parse(t.slice(a, b + 1)); if (!d || d.app !== "BibVox") return null;
     if (d.kind === "race") return d.race && Array.isArray(d.race.athletes) ? d : null;
+    if (d.kind === "races") return Array.isArray(d.races) && d.races.length ? d : null;
     return Array.isArray(d.records) && Array.isArray(d.points) ? d : null; } catch(e){ return null; }
 }
 function previewMerge(d){
@@ -1271,7 +1349,7 @@ function renderImport(){
   let h = `<h3>スタートリストを読み込む</h3>
     <div class="row"><button class="btn primary" id="bulkFile">ファイルを選ぶ(PDF・CSV・テキスト)</button>
     <input type="file" id="bulkIn" multiple accept=".pdf,.txt,.csv,.tsv,application/pdf,text/plain,text/csv" hidden></div>
-    <div class="row"><button class="btn" id="raceLink">このレースを共有(リンク)</button><button class="btn" id="pasteRace">共有リンクを貼り付けて読み込む</button></div>
+    <div class="row"><button class="btn primary" id="dayLink">${S.venue ? "この大会の" : S.date ? "この日の" : ""}全レースを共有(${dayRaces().length})</button><button class="btn" id="raceLink">このレースだけ共有</button></div><div class="row"><button class="btn" id="pasteRace">共有リンクを貼り付けて読み込む</button></div>
     <p class="note">「共有」で作ったリンクをLINEで送ると、受け取った人はリンクを長押しでコピーし、ここの「貼り付けて読み込む」を押すだけで同じレースが入ります(Safariでリンクを開いても入ります)。</p>
     <p class="note">大会公式のスタートリストPDF(FIS形式・国内のSAJ形式)、RaceSplitterのCSV、Excelからコピーした表に対応しています。1日分のスタートリストをまとめて選ぶと、レースごとに登録できます。</p>
     <details ${bulkText?"open":""}><summary class="note" style="cursor:pointer">表を貼り付けて読み込む</summary>
@@ -1840,6 +1918,7 @@ $("#pane").addEventListener("click", async e => {
       S.sample = false; save(); renderAll(); setTimeout(() => $("#maName")?.focus(), 0);
       toast(`${bib} ${name} を追加しました(${S.athletes.length} 名)`); break; }
     case "raceLink": await shareRaceLink(); break;
+    case "dayLink": await shareDayLink(); break;
     case "pasteRace": { let txt = "";
       try { txt = await navigator.clipboard.readText(); } catch(err){ tab = "set"; renderPane(); document.querySelector("#recIn")?.scrollIntoView({block:"center"}); toast("貼り付けが許可されませんでした。下の欄に貼り付けて「読み込む」を押してください","warn"); break; }
       await receiveText(txt); break; }
