@@ -364,6 +364,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 .clubtbl td,.clubtbl td.n,.clubtbl td.n.num{font-size:.9em}
 .sectbl td.worstsec{color:var(--accent)}
 .sectbl td.worstsec .lr{color:var(--accent);font-weight:700}
+.warnnote{color:var(--warn)}
 .sectbl td.pathcell{font-size:.85em;color:var(--muted);white-space:nowrap}
 </style>
 </head>
@@ -1174,9 +1175,12 @@ function sectorData(){
   const off = S.official && S.official.rows.some(r => r.el != null) ? new Map(S.official.rows.filter(r => r.el != null).map(r => [r.bib, r])) : null;
   const lastSp = S.splits.length - 1;
   // the finish: official time if loaded (replaces this phone's finish passes), else own last finish pass
-  const finLap = Math.max(+S.laps || 1, 1);      // the real finish is the last lap at the last point
-  const points = cps.filter(c => !(off && c.i === lastSp && c.L >= finLap));
-  const el = points.map(c => { const m = new Map(); resultsFor(c.i, c.L).forEach(x => { if (x.el != null) m.set(x.bib, x.el); }); return m; });
+  const elAt = c => { const m = new Map(); resultsFor(c.i, c.L).forEach(x => { if (x.el != null) m.set(x.bib, x.el); }); return m; };
+  // with official times loaded, a checkpoint whose times are (almost) the finish times is this phone's own
+  // finish timing, not an intermediate point: leave it out so the official finish is used instead
+  const isFinish = m => { const r = [...m].filter(([b]) => off.has(b)).map(([b, v]) => v / off.get(b).el).sort((a,b) => a-b); return r.length && r[Math.floor(r.length/2)] > 0.97; };
+  const points = cps.filter(c => !(off && isFinish(elAt(c))));
+  const el = points.map(elAt);
   let finish;
   if (off){ finish = new Map([...off].map(([b, r]) => [b, r.el])); }
   else if (points.length){ finish = el[el.length - 1]; points.pop(); el.pop(); }
@@ -1185,13 +1189,20 @@ function sectorData(){
   const T = [...el, finish];                            // elapsed at each checkpoint
   const order = [...finish].sort((a, b) => a[1] - b[1]).map(([b]) => b);
   const finRank = new Map(order.map((b, i) => [b, off?.get(b)?.rank ?? i + 1]));
-  const top5 = order.slice(0, 5);
   const secs = T.map((m, k) => { const out = new Map(); m.forEach((v, b) => { const prev = k ? T[k-1].get(b) : 0; if (prev != null) out.set(b, v - prev); }); return out; });
-  const base = secs.map(m => { const v = top5.map(b => m.get(b)).filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; });
-  const srank = secs.map(m => { const L = [...m].sort((a, b) => a[1] - b[1]); return new Map(L.map(([b], i) => [b, i + 1])); });
-  const prank = T.map(m => { const L = [...m].sort((a, b) => a[1] - b[1]); return new Map(L.map(([b], i) => [b, i + 1])); });
+  const baseOf = top5 => secs.map(m => { const v = top5.map(b => m.get(b)).filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; });
+  // a sector far faster than the athlete's overall level (20 points below their finish %) means the
+  // elapsed times are off — usually a real start later than the start-list time. Such athletes are
+  // shown apart and left out of the sector ranks.
+  const suspectBy = base => { const tot = base.reduce((s, v) => s + (v || 0), 0), out = new Set();
+    order.forEach(b => { const fin = finish.get(b); const ps = secs.map((m, k) => m.has(b) && base[k] ? (m.get(b) / base[k] - 1) * 100 : null).filter(v => v != null);
+      if (ps.length > 1 && tot && Math.min(...ps) - ((fin / tot - 1) * 100) < -20) out.add(b); }); return out; };
+  let sus = suspectBy(baseOf(order.slice(0, 5)));
+  const base = baseOf(order.filter(b => !sus.has(b)).slice(0, 5)); sus = suspectBy(base);
+  const rankMap = m => { const L = [...m].filter(([b]) => !sus.has(b)).sort((a, b) => a[1] - b[1]); return new Map(L.map(([b], i) => [b, i + 1])); };
+  const srank = secs.map(rankMap), prank = T.map(rankMap);
   const bibs = [...new Set(T.slice(0, -1).flatMap(m => [...m.keys()]))].sort((a, b) => (finRank.get(a) ?? 1e9) - (finRank.get(b) ?? 1e9));
-  return {labels, T, secs, base, srank, prank, bibs, finRank, off: !!off};
+  return {labels, T, secs, base, srank, prank, bibs: bibs.filter(b => !sus.has(b)), sus: bibs.filter(b => sus.has(b)), finRank, off: !!off};
 }
 function renderSectors(filter){
   const D = sectorData(); if (!D) return "";
@@ -1210,7 +1221,9 @@ function renderSectors(filter){
       return `<tr><td class="rank">${finRank.get(b) ?? "—"}</td><td class="bibcell" data-look="${esc(b)}">${esc(b)}</td><td>${a ? esc(nmOf(a)) + (a.club ? `<div class="club">${esc(a.club)}</div>` : "") : '<span class="tag warn">未登録</span>'}</td>${cells}<td class="num pathcell">${path}</td></tr>`;
     }).join("") + `</tbody></table></div>`;
   const miss = D.finRank.size - bibs.length;
-  if (miss > 0) h += `<p class="note">途中の計測がない ${miss} 名は表に出していません。</p>`;
+  if (D.sus.length) h += `<p class="note warnnote">要確認 ${D.sus.length} 名(ビブ ${D.sus.map(esc).join("・")}):ある区間がほかの区間より極端に速く、実際のスタートがスタートリストの時刻とずれている可能性があります。スタート時刻を直すと区間分析に入ります。</p>`;
+  const miss2 = miss - D.sus.length;
+  if (miss2 > 0) h += `<p class="note">途中の計測がない ${miss2} 名は表に出していません。</p>`;
   return h;
 }
 function renderAna(){
