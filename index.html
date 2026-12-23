@@ -490,6 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
+const APP_VER = "2026-12-23 12:38";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1861,6 +1862,7 @@ function renderSet(){
     <h3>書き出し</h3>
     <div class="row"><button class="btn primary" id="csvCopy">結果CSVをコピー</button><button class="btn" id="csvDl">CSVを保存</button></div>
     <textarea id="csvOut" rows="4" hidden readonly></textarea>
+    <p class="note">アプリの版:${APP_VER}(開くたびに新しい版がないか確認し、あれば自動で入れ替えます)</p>
     <h3>データ</h3>
     <div class="row">
       <button class="btn danger ${armed==="clrRec"?"armed":""}" id="clrRec">${armed==="clrRec"?"全記録を消す":"記録だけ消去"}</button>
@@ -2406,6 +2408,21 @@ if (!S.finished) lockScreen();
 
 renderAll(); tick();
 getSampler();
+/* A phone keeps an old copy of the page for a while (and a home-screen app even longer). On start, ask the
+   site for the current page past every cache; if its version differs, store it and reload once. */
+(async () => {
+  if (!/^https?:/.test(location.protocol) || !navigator.onLine || /claude\.(ai|site)|claudeusercontent/.test(location.host)) return;
+  try {
+    const txt = await fetch(location.pathname + "?v=" + Date.now(), {cache: "reload"}).then(r => r.ok ? r.text() : "");
+    const m = txt.match(/const APP_VER = "([^"]+)"/);
+    if (m && m[1] !== APP_VER){
+      await fetch(location.pathname, {cache: "reload"}).catch(() => {});
+      let n = 0; try { n = +sessionStorage.getItem("bvReload") || 0; } catch(e){}
+      if (n < 2){ try { sessionStorage.setItem("bvReload", n + 1); } catch(e){} save(); location.reload(); }
+      else toast(`新しい版(${m[1]})があります。アプリを一度閉じて開き直してください`);
+    }
+  } catch(e){}
+})();
 if (linkCode(location.hash)){ const h = location.hash; try { history.replaceState(null, "", location.pathname + location.search); } catch(e){} receiveText(h); }
 })();
 </script>
