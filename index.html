@@ -490,7 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-23 12:47";
+const APP_VER = "2026-12-23 12:51";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1740,6 +1740,14 @@ function renderStart(){
   const cats = [...new Set(S.athletes.map(a => a.cat).filter(Boolean))].sort();
   if (!cats.includes(favCat)) favCat = cats[0] || "";
   let h = renderImport();
+  const colCats = [...new Set(S.athletes.map(a => a.cat || "").filter(Boolean))];
+  const colClubs = [...new Set(S.athletes.map(a => a.club || "").filter(Boolean))].sort((a,b) => a.localeCompare(b, "ja"));
+  if (S.athletes.length) h += `<h3>ビブの色</h3><p class="note">所属・カテゴリ・★ごとに、順位表のビブ番号に色を付けます。1人ずつ変えるときは下の選手一覧の「色」の列で。</p><div class="row" style="margin-bottom:8px">
+    <select id="colCat" aria-label="色を付ける選手"><option value="*">全員</option><option value="★">★の選手</option>
+    ${colClubs.length ? `<optgroup label="所属">${colClubs.map(c => `<option value="k:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}
+    ${colCats.length ? `<optgroup label="カテゴリ">${colCats.map(c => `<option value="c:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}</select>
+    <select id="colVal" aria-label="色">${Object.entries(BIB_COLORS).map(([k,v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+    <button class="btn" id="colApply">まとめて色を付ける</button></div>`;
   h += `<h3>スタート方式</h3><div class="seg">
     <button data-st="interval" aria-pressed="${S.startType==="interval"}">インターバル(個別スタート)</button>
     <button data-st="mass" aria-pressed="${S.startType==="mass"}">マス(一斉)</button></div>`;
@@ -1771,14 +1779,6 @@ function renderStart(){
   h += `<h3>選手(${S.athletes.length})</h3>`;
   if (cats.length) h += `<div class="row" style="margin-bottom:8px"><div class="field" style="flex:0 1 160px"><label for="favCat">国・カテゴリで★</label><select id="favCat">${cats.map(c => `<option ${c===favCat?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
     <button class="btn" id="favAdd">★を付ける</button><button class="btn" id="favClear">★を全部外す</button><span class="note">★ ${S.favs.length} 名</span></div>`;
-  const colCats = [...new Set(S.athletes.map(a => a.cat || "").filter(Boolean))];
-  const colClubs = [...new Set(S.athletes.map(a => a.club || "").filter(Boolean))].sort((a,b) => a.localeCompare(b, "ja"));
-  if (S.athletes.length) h += `<div class="row" style="margin-bottom:8px"><span class="note">ビブの色:</span>
-    <select id="colCat" aria-label="色を付ける選手"><option value="*">全員</option><option value="★">★の選手</option>
-    ${colClubs.length ? `<optgroup label="所属">${colClubs.map(c => `<option value="k:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}
-    ${colCats.length ? `<optgroup label="カテゴリ">${colCats.map(c => `<option value="c:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}</select>
-    <select id="colVal" aria-label="色">${Object.entries(BIB_COLORS).map(([k,v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-    <button class="btn" id="colApply">まとめて色を付ける</button></div>`;
   const blanks = S.athletes.filter(a => !a.name && !a.ja).length;
   if (blanks || onlyBlank) h += `<div class="row" style="margin-bottom:8px"><button class="btn ${onlyBlank ? "primary" : ""}" id="onlyBlank">${onlyBlank ? "全員を表示" : `名前未入力だけ表示(${blanks} 名)`}</button><span class="note">名前欄でEnterを押すと、次の名前欄に移ります。</span></div>`;
   h += `<div class="tbl"><table><thead><tr><th>ビブ</th><th>名前</th><th>日本語名</th><th>所属</th><th>国/カテゴリ</th><th>FISコード</th><th>持ち点</th>${S.startType==="interval"?"<th>スタート</th>":""}<th>色</th><th></th></tr></thead><tbody>` +
