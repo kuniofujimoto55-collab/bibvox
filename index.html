@@ -490,7 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-23 12:42";
+const APP_VER = "2026-12-23 12:47";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1772,8 +1772,11 @@ function renderStart(){
   if (cats.length) h += `<div class="row" style="margin-bottom:8px"><div class="field" style="flex:0 1 160px"><label for="favCat">国・カテゴリで★</label><select id="favCat">${cats.map(c => `<option ${c===favCat?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
     <button class="btn" id="favAdd">★を付ける</button><button class="btn" id="favClear">★を全部外す</button><span class="note">★ ${S.favs.length} 名</span></div>`;
   const colCats = [...new Set(S.athletes.map(a => a.cat || "").filter(Boolean))];
+  const colClubs = [...new Set(S.athletes.map(a => a.club || "").filter(Boolean))].sort((a,b) => a.localeCompare(b, "ja"));
   if (S.athletes.length) h += `<div class="row" style="margin-bottom:8px"><span class="note">ビブの色:</span>
-    <select id="colCat" aria-label="カテゴリ"><option value="*">全員</option>${colCats.map(c => `<option>${esc(c)}</option>`).join("")}<option value="★">★の選手</option></select>
+    <select id="colCat" aria-label="色を付ける選手"><option value="*">全員</option><option value="★">★の選手</option>
+    ${colClubs.length ? `<optgroup label="所属">${colClubs.map(c => `<option value="k:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}
+    ${colCats.length ? `<optgroup label="カテゴリ">${colCats.map(c => `<option value="c:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}</select>
     <select id="colVal" aria-label="色">${Object.entries(BIB_COLORS).map(([k,v]) => `<option value="${k}">${v}</option>`).join("")}</select>
     <button class="btn" id="colApply">まとめて色を付ける</button></div>`;
   const blanks = S.athletes.filter(a => !a.name && !a.ja).length;
@@ -2283,7 +2286,8 @@ $("#pane").addEventListener("click", async e => {
       toast(`${bib} ${name} を追加しました(${S.athletes.length} 名)`); break; }
     case "raceLink": await shareRaceLink(); break;
     case "colApply": { const c = $("#colCat").value, v = $("#colVal").value; let n = 0;
-      S.athletes.forEach(a => { if (c === "*" || (c === "★" ? S.favs.includes(a.bib) : (a.cat || "") === c)){ a.col = v; n++; } });
+      const hit = a => c === "*" || (c === "★" ? S.favs.includes(a.bib) : c.startsWith("k:") ? (a.club || "") === c.slice(2) : c.startsWith("c:") ? (a.cat || "") === c.slice(2) : false);
+      S.athletes.forEach(a => { if (hit(a)){ a.col = v; n++; } });
       save(); renderAll(); toast(`${n} 名のビブを「${BIB_COLORS[v]}」にしました`); break; }
     case "offFile": $("#offIn").value = ""; $("#offIn").click(); break;
     case "offParse": { const rows = parseResultsText(offText || $("#offPaste").value); if (!rows.length){ toast("結果の行を読み取れませんでした","warn"); break; } offText = ""; setOfficial(rows, "貼り付け"); renderPane(); break; }
