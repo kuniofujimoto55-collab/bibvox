@@ -1320,7 +1320,7 @@ function renderAna(){
    Tapping a row makes that athlete the zero: every other time is shown as a difference to them. */
 const BIB_COLORS = {"":"なし", red:"赤", pink:"ピンク", blue:"青", green:"緑", yellow:"黄", orange:"オレンジ", purple:"紫"};
 const bibChip = (b, a) => `<span class="bchip ${a && a.col ? "bc-" + a.col : ""}">${esc(b)}</span>`;
-let elizLap = null, elizKey = "";
+let elizLap = null, elizKey = "", elizFocus = "";
 function elizShownLap(nextLap){
   if (elizLap) return elizLap;
   if (buf) return nextLap;
@@ -1351,14 +1351,19 @@ function renderEliz(ghost){
     return `<div class="er ${cls}" data-zero="${esc(x.bib)}"><span class="ek">${x.rank ?? i}</span>${bibChip(x.bib, a)}<span class="en">${nm(a)}</span><span class="et num">${fmtEl(x.el)}</span><span class="ed num ${z ? (x.el < ref.el ? "ahead" : x.bib === S.zeroBib ? "" : "behind") : ""}">${diff(x.el)}</span></div>`;
   }).join("");
   const zl = z ? `基準 ${esc(z.bib)} ${nm(athleteOf(z.bib))}` : S.zeroBib ? `基準 ${esc(S.zeroBib)}(この周は未通過・トップ基準)` : "差はトップ基準";
+  const prevTop = $("#elizList") ? $("#elizList").scrollTop : 0;
   box.style.setProperty("--erows", S.elizRows || (innerHeight < 600 ? 4 : innerHeight < 760 ? 5 : 7));
   box.innerHTML = `<div class="eh"><button class="elap" data-elap="-1" ${lap <= 1 ? "disabled" : ""} aria-label="前の周">◀</button>
       <b>${esc(lapsOn() || ml > 1 ? pointLabel(S.point, lap) : S.splits[S.point])}</b><span class="ecount">${rows.length}名通過</span>
       <button class="elap" data-elap="1" ${lap >= ml ? "disabled" : ""} aria-label="次の周">▶</button><span class="ezero">${zl}</span></div>
     <div class="elist" id="elizList">${body || `<div class="eempty">まだ通過がありません。番号を入れると、今の順位の位置に経過が出ます。</div>`}</div>`;
-  // keep the row that matters in view: the athlete being typed, else the one just recorded
+  // bring the row that matters into view (the athlete being typed, else the one just recorded) only when
+  // that row changes; otherwise keep the list where the user left it, e.g. after tapping a row for the zero
   const L = $("#elizList"), tgt = L.querySelector(".ghost") || L.querySelector(".just");
-  if (tgt) L.scrollTop = Math.max(0, tgt.offsetTop - L.offsetTop - L.clientHeight / 2 + tgt.offsetHeight / 2);
+  const focus = tgt ? (tgt.classList.contains("ghost") ? "g" + (ghost && ghost.bib) + ":" + lap : "j" + S.lastRec) : "";
+  if (tgt && focus !== elizFocus) L.scrollTop = Math.max(0, tgt.offsetTop - L.offsetTop - L.clientHeight / 2 + tgt.offsetHeight / 2);
+  else L.scrollTop = prevTop;
+  elizFocus = focus;
 }
 function elizTick(ghost){
   if (!S.eliz) return;
