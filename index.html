@@ -490,7 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-23 12:38";
+const APP_VER = "2026-12-23 12:42";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1862,6 +1862,7 @@ function renderSet(){
     <h3>書き出し</h3>
     <div class="row"><button class="btn primary" id="csvCopy">結果CSVをコピー</button><button class="btn" id="csvDl">CSVを保存</button></div>
     <textarea id="csvOut" rows="4" hidden readonly></textarea>
+    <p class="note">オフライン:一度開いたあとは、電波がなくても開いて計測できます(記録は端末の中に保存)。PDFの読み込みとカメラの番号読み取りは、一度使っておくとオフラインでも使えます。音声入力は端末によって電波が必要です。</p>
     <p class="note">アプリの版:${APP_VER}(開くたびに新しい版がないか確認し、あれば自動で入れ替えます)</p>
     <h3>データ</h3>
     <div class="row">
@@ -2408,6 +2409,10 @@ if (!S.finished) lockScreen();
 
 renderAll(); tick();
 getSampler();
+// offline: a service worker keeps a copy of the app so it opens without a connection
+if ("serviceWorker" in navigator && /^https?:/.test(location.protocol) && !/claude\.(ai|site)|claudeusercontent/.test(location.host)){
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 /* A phone keeps an old copy of the page for a while (and a home-screen app even longer). On start, ask the
    site for the current page past every cache; if its version differs, store it and reload once. */
 (async () => {
