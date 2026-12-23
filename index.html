@@ -506,7 +506,7 @@ function save(){ try { DB.races[DB.cur] = S; localStorage.setItem(KEY2, JSON.str
 function blankRace(name, from){
   const r = {id:uid(), created:Date.now(), sample:false, name:name||"新しいレース", date:"", venue:"", startType:"interval", massStart:null, firstStart:"", interval:30,
     splits:["フィニッシュ"], point:0, athletes:[], records:[], favs:[]};
-  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true, voiceMode:"word", eliz:false, elizRows:0}[k]);
+  PREF_KEYS.forEach(k => r[k] = from ? from[k] : {scale:1, keyTime:"ok", voiceLang:"ja-JP", latency:0.3, autoCam:true, voiceMode:"word", eliz:false, elizRows:0}[k]);
   return r;
 }
 function raceStartSec(r){
@@ -638,7 +638,7 @@ function sampleState(){
     id:uid(), created:now, date:"",
     sample:true, name:"秋季クロスカントリー 10km(インターバル 30秒)",
     startType:"interval", massStart:null, splits:["中間 5km","フィニッシュ"], point:0,
-    athletes, records, favs:["3","6"], scale:1, keyTime:"first", voiceLang:"ja-JP", latency:0.3, autoCam:true
+    athletes, records, favs:["3","6"], scale:1, keyTime:"ok", voiceLang:"ja-JP", latency:0.3, autoCam:true
   };
 }
 /* ---------- ui state ---------- */
@@ -652,6 +652,8 @@ if (!DB){ const s = sampleState(); DB = {cur:s.id, races:{[s.id]:s}}; }
 // Names read in kanji/kana belong in 日本語名; 名前 is kept for the romanised name.
 const JA_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
 function jaFromName(list){ let n = 0; (list || []).forEach(a => { if (a && a.name && !a.ja && JA_RE.test(a.name)){ a.ja = a.name; a.name = ""; n++; } }); return n; }
+// 経過 keeps running while a number is typed; the time saved is the moment 記録 is pressed
+if (!DB.ktOk){ Object.values(DB.races).forEach(r => r.keyTime = "ok"); DB.ktOk = 1; try { localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){} }
 if (!DB.vmWord){ Object.values(DB.races).forEach(r => r.voiceMode = "word"); DB.vmWord = 1; try { localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){} }
 if (!DB.jaMoved){ Object.values(DB.races).forEach(r => jaFromName(r.athletes)); DB.jaMoved = 1; try { localStorage.setItem(KEY2, JSON.stringify(DB)); } catch(e){} }
 let S = DB.races[DB.cur];
@@ -1823,7 +1825,7 @@ function renderSet(){
       <div class="field"><label for="sLapKm">1周の距離(km)</label><input id="sLapKm" type="number" min="0" step="0.001" inputmode="decimal" value="${S.lapKm || ""}" placeholder="例:5"></div></div>
     <p class="note">同じポイントで同じビブを2回以上記録すると、自動で2周目・3周目として数えます。計測ポイントの名前に距離(例:4.0km)を入れ、1周の距離を入れておくと、2周目以降は実際の距離(4.0km の2周目なら 9.0km)で表示します。周回数を入れておくと、最終周に「最終」と出て、フィニッシュ人数もその周回で数えます。</p>
     <div class="row">
-      <div class="field"><label for="sKey">キー入力の記録時刻</label><select id="sKey"><option value="first" ${S.keyTime==="first"?"selected":""}>最初の数字を押した瞬間</option><option value="ok" ${S.keyTime==="ok"?"selected":""}>「記録」を押した瞬間</option></select></div>
+      <div class="field"><label for="sKey">キー入力の記録時刻</label><select id="sKey"><option value="ok" ${S.keyTime!=="first"?"selected":""}>「記録」を押した瞬間(経過は押すまで動く)</option><option value="first" ${S.keyTime==="first"?"selected":""}>最初の数字を押した瞬間(経過はそこで止まる)</option></select></div>
       <div class="field"><label for="sScale">文字サイズ</label><select id="sScale"><option value="1">標準</option><option value="1.15" ${S.scale==1.15?"selected":""}>大</option><option value="1.3" ${S.scale==1.3?"selected":""}>特大</option></select></div>
     </div>
     <div class="row">
