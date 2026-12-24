@@ -490,7 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-23 12:51";
+const APP_VER = "2026-12-24 14:29";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1742,6 +1742,12 @@ function renderStart(){
   let h = renderImport();
   const colCats = [...new Set(S.athletes.map(a => a.cat || "").filter(Boolean))];
   const colClubs = [...new Set(S.athletes.map(a => a.club || "").filter(Boolean))].sort((a,b) => a.localeCompare(b, "ja"));
+  { const L = fisList();
+    h += `<h3>FISポイントリスト</h3>
+    <p class="note">${L ? `入っているリスト:<b>${esc(L.name)}</b>(${L.n.toLocaleString()} 名)。スタートリストを読み込むと、空いている所属・FISコード・FISポイントを自動で補います。` : "fis-ski.com のFISポイントリスト(Excel/CSV)を入れると、FISコードや名前から所属・国・FISポイント(ディスタンス/スプリント)を補えます。"}</p>
+    <div class="row"><button class="btn ${L ? "" : "primary"}" id="fisFile">${L ? "新しいリストに入れ替える" : "FISポイントリストを選ぶ"}</button><input type="file" id="fisIn" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+    ${L && S.athletes.length ? `<button class="btn primary" id="fisApply">このレースに所属・ポイントを入れる</button>` : ""}</div>
+    ${L && S.athletes.length ? `<label class="note" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="fisOver"> 入っている所属・ポイントもリストの値で上書きする</label>` : ""}`; }
   if (S.athletes.length) h += `<h3>ビブの色</h3><p class="note">所属・カテゴリ・★ごとに、順位表のビブ番号に色を付けます。1人ずつ変えるときは下の選手一覧の「色」の列で。</p><div class="row" style="margin-bottom:8px">
     <select id="colCat" aria-label="色を付ける選手"><option value="*">全員</option><option value="★">★の選手</option>
     ${colClubs.length ? `<optgroup label="所属">${colClubs.map(c => `<option value="k:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}
@@ -2098,6 +2104,7 @@ function parseJPItems(pages){
 }
 function finishImport(P){
   jaFromName(P.athletes);
+  if (fisList()) applyFisList({athletes: P.athletes, name: P.name || "", fisF: P.fisF}, false);
   const st = P.athletes.map(a => parseHMS(a.start)).filter(v => v != null);
   if (st.length >= Math.max(1, P.athletes.length * 0.5)){
     const sorted = [...st].sort((a,b) => a-b);
@@ -2116,6 +2123,56 @@ function finishImport(P){
   P.name = P.name || `スタートリスト ${P.athletes.length}名`;
   return P;
 }
+/* ---------- FIS points list ----------
+   The FIS list (xlsx or csv from fis-ski.com) is kept on the phone under its own key. It fills in, by FIS
+   code or by name: club (所属), nation, FIS code, and FIS points — distance (DI) or sprint (SP). */
+const FIS_KEY = "bibvox.fis";
+let FISL = null;
+function fisList(){ if (FISL) return FISL; try { FISL = JSON.parse(localStorage.getItem(FIS_KEY) || "null"); } catch(e){ FISL = null; } return FISL; }
+const nameKey = n => String(n || "").normalize("NFKC").toLowerCase().replace(/[^a-zà-ÿ\u0100-\u024f\s-]/g, " ").split(/[\s-]+/).filter(Boolean).sort().join(" ");
+async function readFisFile(f){
+  let rows;
+  if (/\.xlsx?$/i.test(f.name)){
+    if (!window.XLSX) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+    const wb = XLSX.read(await f.arrayBuffer(), {type:"array", dense:true});
+    rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:""});
+  } else {
+    const t = await f.text(), sep = (t.split("\n")[0].match(/;/g)||[]).length > (t.split("\n")[0].match(/,/g)||[]).length ? ";" : ",";
+    rows = t.split(/\r?\n/).filter(Boolean).map(l => l.split(sep).map(x => x.replace(/^"|"$/g, "")));
+  }
+  const h = rows[0].map(x => String(x).trim().toLowerCase()), col = n => h.indexOf(n);
+  const c = {code:col("fiscode"), last:col("lastname"), first:col("firstname"), nat:col("nationcode"), club:col("skiclub"), di:col("dipoints"), sp:col("sppoints"), g:col("gender"), yob:col("birthyear"), list:col("listname")};
+  if (c.code < 0 || c.last < 0) throw new Error("FISポイントリストの列(Fiscode, Lastname …)が見つかりません");
+  const by = {};
+  rows.slice(1).forEach(r => { const code = String(r[c.code] || "").trim(); if (!code) return;
+    const num = v => v === "" || v == null ? "" : String(v);
+    by[code] = [`${r[c.last]} ${r[c.first]}`.trim(), r[c.nat] || "", r[c.club] || "", num(r[c.di]), num(r[c.sp]), r[c.g] || "", String(r[c.yob] || "")]; });
+  return {name: c.list >= 0 ? String(rows[1][c.list] || f.name) : f.name, n: Object.keys(by).length, at: Date.now(), by};
+}
+function saveFisList(L){
+  try { localStorage.setItem(FIS_KEY, JSON.stringify(L)); FISL = L; return true; }
+  catch(e){ toast("端末の保存容量が足りず、FISポイントリストを保存できませんでした","warn"); return false; }
+}
+const isSprint = r => +r.fisF === 1200 || /sprint|スプリント/i.test(r.name || "");
+// fills blanks only unless overwrite; returns counts
+function applyFisList(r, overwrite){
+  const L = fisList(); if (!L) return null;
+  const byName = {}; Object.entries(L.by).forEach(([code, v]) => { const k = nameKey(v[0]); (byName[k] ||= []).push(code); });
+  let hit = 0, club = 0, pts = 0, code = 0;
+  const key = isSprint(r) ? 4 : 3;
+  r.athletes.forEach(a => {
+    let fc = a.code && L.by[a.code] ? a.code : null;
+    if (!fc && a.name){ const c = byName[nameKey(a.name)]; if (c && c.length === 1) fc = c[0]; }
+    if (!fc) return;
+    const v = L.by[fc]; hit++;
+    if (!a.code){ a.code = fc; code++; }
+    if (v[2] && (overwrite || !a.club)){ if (a.club !== v[2]) club++; a.club = v[2]; }
+    if (v[key] !== "" && (overwrite || !a.fis || ownPtsBlank(a))){ if (String(a.fis) !== v[key]) pts++; a.fis = v[key]; }
+    if (!a.cat && v[1]) a.cat = v[1];
+  });
+  return {hit, club, pts, code, total: r.athletes.length, kind: key === 4 ? "スプリント" : "ディスタンス"};
+}
+const ownPtsBlank = a => a.fis === "" || a.fis == null || +a.fis >= 9999;
 function loadScript(src){
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("load")); document.head.appendChild(s); });
 }
@@ -2285,6 +2342,9 @@ $("#pane").addEventListener("click", async e => {
       S.sample = false; save(); renderAll(); setTimeout(() => $("#maName")?.focus(), 0);
       toast(`${bib} ${name} を追加しました(${S.athletes.length} 名)`); break; }
     case "raceLink": await shareRaceLink(); break;
+    case "fisFile": $("#fisIn").value = ""; $("#fisIn").click(); break;
+    case "fisApply": { const o = applyFisList(S, $("#fisOver")?.checked); S.sample = false; save(); renderAll();
+      toast(`${o.total} 名中 ${o.hit} 名がリストと一致:所属 ${o.club} 名・${o.kind}ポイント ${o.pts} 名・FISコード ${o.code} 名を入れました`); break; }
     case "colApply": { const c = $("#colCat").value, v = $("#colVal").value; let n = 0;
       const hit = a => c === "*" || (c === "★" ? S.favs.includes(a.bib) : c.startsWith("k:") ? (a.club || "") === c.slice(2) : c.startsWith("c:") ? (a.cat || "") === c.slice(2) : false);
       S.athletes.forEach(a => { if (hit(a)){ a.col = v; n++; } });
@@ -2348,6 +2408,8 @@ $("#pane").addEventListener("keydown", e => {
 });
 $("#pane").addEventListener("change", e => {
   const el = e.target;
+  if (el.id === "fisIn"){ const f = el.files[0]; if (!f) return; toast("FISポイントリストを読み込み中…");
+    readFisFile(f).then(L => { if (saveFisList(L)){ renderPane(); toast(`「${L.name}」${L.n.toLocaleString()} 名を入れました`); } }).catch(err => toast(err.message || "このファイルは読み取れませんでした","warn")); return; }
   if (el.id === "anaClub"){ anaFilter = el.value ? "c:" + el.value : "all"; renderPane(); return; }
   if (el.id === "offIn"){ const f = el.files[0]; if (!f) return; toast("読み込み中…");
     readResultsFile(f).then(rows => { if (!rows.length){ toast("結果の行を読み取れませんでした。写真やWebの結果はClaudeに送ってください","warn"); return; } setOfficial(rows, f.name); renderPane(); }).catch(() => toast("このファイルは読み取れませんでした","warn")); return; }
