@@ -490,7 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-24 14:29";
+const APP_VER = "2026-12-25 19:29";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -2045,56 +2045,100 @@ function pdfWords(items){
   }));
   return out;
 }
-function isJPList(pages){ return pages.some(items => pdfWords(items).some(i => /^(名前|氏名|選手名)$/.test(i.s))); }
+// Header labels of Japanese start lists. Some lists spread a label over spaced characters (「選　手　氏　名」),
+// so labels are searched in the header line with its spaces removed, keeping each character's x position.
+const JP_COLS = [["bib", /Bib|ゼッケン/i], ["code", /FISコード|SAJコード|コード|Code/i], ["name", /選手氏名|選手名|氏名|名前/],
+  ["birth", /生年月日|生年/], ["club", /所属\(学校名\)|所属名|所属|学校名|チーム名?|クラブ/], ["seed", /シード/],
+  ["pref", /都道府県|加盟団体|県名|地区/], ["pts", /ポイント|Points?/i], ["time", /出発時刻|スタート時刻|タイム|時刻/]];
+function compactLine(l){
+  const ch = [];
+  l.items.forEach(i => { const t = String(i.s).normalize("NFKC"), n = [...t].length || 1, w = (i.w || 0) / n;
+    [...t].forEach((c, k) => { if (c.trim()) ch.push({c, x: i.x + k * w, w}); }); });
+  return {text: ch.map(c => c.c).join(""), ch};
+}
+function jpHeader(items){
+  const lines = pdfLines(items.filter(i => String(i.s).trim()));
+  const L = lines.find(l => { const t = compactLine(l).text; return /選手氏名|選手名|氏名|名前/.test(t) && /所属|学校|チーム|クラブ|都道府県|Bib|ゼッケン/i.test(t); });
+  if (!L) return null;
+  // labels may sit on two rows (e.g. 「SAJ」 over 「コード」, 「スタート」 over 「タイム」): read every line near the name row
+  const near = [L, ...lines.filter(l => l !== L && Math.abs(l.y - L.y) < 12)];
+  const cols = {};
+  near.forEach(l => {
+    const C = compactLine(l), used = [];
+    JP_COLS.forEach(([k, re]) => {
+      if (cols[k]) return;
+      const m = re.exec(C.text); if (!m) return;
+      const i0 = m.index, i1 = m.index + m[0].length - 1;
+      if (used.some(([a, b]) => i0 <= b && i1 >= a)) return;
+      used.push([i0, i1]);
+      cols[k] = {x: C.ch[i0].x, x2: C.ch[i1].x + C.ch[i1].w, n: m[0].length};
+    });
+  });
+  return cols.name ? {y: L.y, cols} : null;
+}
+function isJPList(pages){ return pages.some(items => !!jpHeader(items)); }
 function parseJPItems(pages){
   const races = [];
   let cur = null;
   pages.forEach(raw => {
     const items = raw.map(i => ({...i, s:String(i.s).normalize("NFKC")}));
-    const vis = pdfWords(items);
-    const hName = vis.find(i => /^(名前|氏名|選手名|Name)$/i.test(i.s.trim()));
-    if (!hName) return;
-    const headY = hName.y, onHead = re => vis.filter(i => re.test(i.s.trim()) && Math.abs(i.y - headY) < 10 && i.x > hName.x).sort((a,b) => a.x - b.x)[0];
-    const hClub = onHead(/^(所属名|所属|チーム名?|クラブ|学校名?|Club|Team)$/i);
-    const hPref = onHead(/^(都道府県|県名|地区|加盟団体|NSA)$/i);
-    const hPts = onHead(/ポイント|Points?$/i);
-    const hTime = onHead(/^(タイム|スタート時刻|時刻|Start)$/i);
-    const nameX = hName.x - 4, clubX = hClub ? hClub.x - 4 : Infinity, prefX = hPref ? hPref.x - 4 : Infinity;
-    const endX = Math.min(hPts ? hPts.x - 6 : Infinity, hTime ? hTime.x - 6 : Infinity);
-    // race heading: the line after 「スタートリスト」, the date, 開始時間 and the venue on the date line
-    const top = pdfLines(items.filter(i => i.y > headY + 12));
+    const H = jpHeader(items); if (!H) return;
+    const headY = H.y, C = H.cols, order = Object.entries(C).sort((a, b) => a[1].x - b[1].x);
+    // each column runs from just before its label to just before the next label
+    const zoneOf = k => { const i = order.findIndex(([n]) => n === k); if (i < 0) return null;
+      const nx = order[i + 1]; return [order[i][1].x - 4, nx ? nx[1].x - 6 : Infinity]; };
+    const nameZ = zoneOf("name"), clubZ = zoneOf("club"), prefZ = zoneOf("pref"), ptsZ = zoneOf("pts");
+    const nameX = nameZ[0];
+    // a spaced label (選　手　氏　名) means names are laid out in fixed cells: family name left, given name right
+    const cellNames = C.name.x2 - C.name.x > C.name.n * 18, nameMid = (C.name.x + C.name.x2) / 2;
+    const fisCode = /FIS/i.test(JSON.stringify(Object.keys(C))) || false;
+    // race heading
+    const top = pdfLines(items.filter(i => i.y > headY + 8));
+    const clean = t => t.replace(/(\d{4})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})日?/, "").replace(/[(（][日月火水木金土][)）]/g, "")
+      .replace(/スタート・?リスト|START ?LIST|Page\.?\s*\d+/gi, "").replace(/\s+/g, " ").trim();
     let title = "", date = "", venue = "", hint = "";
     top.forEach((l, k) => {
-      if (!title && k > 0 && /スタートリスト|START ?LIST/i.test(top[k-1].text) && !/ジュリー|技術代表|コース/.test(l.text)) title = l.text;
+      if (!title && /スタート・?リスト|START ?LIST/i.test(l.text)){
+        if (/\d\s*km|スプリント|クラシカル|フリー|リレー|パシュート|マススタート/i.test(l.text)) title = clean(l.text);
+        else if (top[k+1] && !/ジュリー|技術代表|コース/.test(top[k+1].text)) title = clean(top[k+1].text);
+      }
       const m = l.text.match(/(\d{4})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})/);
       if (m && !date){
         date = `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`;
         const di = l.items.find(i => /\d{4}\s*[\/\-.年]/.test(i.s));
         venue = l.items.filter(i => di && i.x < di.x).map(i => i.s).join("").replace(/\s+/g," ").trim();
       }
+      const cv = compactLine(l).text.match(/コース名称[:：](.+)$/); if (cv && !venue) venue = cv[1];
       const h = l.text.match(/(?:開始時間|開始時刻|スタート)\s*(\d{1,2}:\d{2}(?::\d{2})?)/); if (h && !hint) hint = h[1];
     });
-    if (!title) title = (top.find(l => /\d\s*km|スプリント|クラシカル|フリー|リレー|パシュート|マススタート/i.test(l.text)) || {}).text || "";
+    if (!title) title = clean((top.find(l => /\d\s*km|スプリント|クラシカル|フリー|リレー|パシュート|マススタート/i.test(l.text)) || {}).text || "");
     const key = title + "|" + date;
     if (!cur || cur.key !== key){
       cur = races.find(r => r.key === key);
       if (!cur){ cur = {key, title, date, venue, hint, athletes:[]}; races.push(cur); }
     }
-    // rows: the leftmost whole number left of the name column is the bib
-    const below = items.filter(i => i.y < headY - 4);
-    pdfLines(below).forEach(l => {
+    pdfLines(items.filter(i => i.y < headY - 4)).forEach(l => {
       const left = l.items.filter(i => i.x < nameX && i.s.trim());
-      const a = left[0];
-      if (!a || !/^\d{1,4}$/.test(a.s.trim())) return;
-      const zone = (x0, x1) => l.items.filter(i => i.x >= x0 && i.x < x1).map(i => i.s).join("").replace(/\s+/g," ").trim();
-      const name = zone(nameX, Math.min(clubX, prefX, endX));
+      const bi = left.findIndex(i => /^\d{1,4}$/.test(i.s.trim()));
+      if (bi < 0) return;
+      const inZ = (z, i) => z && i.x >= z[0] && i.x < z[1];
+      const zone = z => z ? l.items.filter(i => inZ(z, i)).map(i => i.s).join("").replace(/\s+/g," ").trim() : "";
+      let name;
+      if (cellNames){
+        const ns = l.items.filter(i => inZ(nameZ, i) && i.s.trim());
+        const fam = ns.filter(i => i.x + (i.w || 0) / 2 < nameMid).map(i => i.s.replace(/\s+/g, "")).join("");
+        const giv = ns.filter(i => i.x + (i.w || 0) / 2 >= nameMid).map(i => i.s.trim()).join(/[A-Za-z]/.test(ns.map(i => i.s).join("")) ? " " : "");
+        name = /[A-Za-z]/.test(fam + giv) ? zone(nameZ) : `${fam} ${giv}`.trim();
+      } else name = zone(nameZ);
       if (!name || /Print|Page/i.test(name)) return;
-      const code = left.slice(1).map(i => i.s.trim()).join("").replace(/\D/g,"");
-      const tail = l.items.filter(i => i.x >= Math.min(endX, prefX + 20) && i.s.trim());
+      const code = left.filter((_, k) => k !== bi).map(i => i.s.trim()).join("").replace(/\D/g,"");
+      const tail = l.items.filter(i => i.x >= (C.time ? C.time.x - 30 : prefZ ? prefZ[0] + 20 : nameX) && i.s.trim());
       const start = (tail.find(i => TIME_RE.test(i.s.trim())) || {}).s || "";
-      const pts = (tail.find(i => /^\d+\.\d+$/.test(i.s.trim())) || {}).s || "";
-      cur.athletes.push({bib:normBib(a.s), name, club: hClub ? zone(clubX, Math.min(prefX, endX)) : "", cat: hPref ? zone(prefX, endX) : "",
-        start:normTime(start), saj:code, sajPts:pts.trim()});
+      const pts = ptsZ ? (l.items.find(i => inZ(ptsZ, i) && /^\d+\.\d+$/.test(i.s.trim())) || {}).s || "" : "";
+      const pref = zone(prefZ).replace(/[()（）\s]/g, "");
+      const isFis = /^3\d{6}$/.test(code) || (fisCode && code.length === 7);
+      cur.athletes.push({bib:normBib(left[bi].s), name, club: zone(clubZ), cat: pref,
+        start:normTime(start), code: isFis ? code : "", saj: isFis ? "" : code, sajPts:pts.trim()});
     });
   });
   return races.map(r => {
