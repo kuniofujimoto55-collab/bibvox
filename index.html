@@ -492,7 +492,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 12:42";
+const APP_VER = "2026-12-31 12:49";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1227,7 +1227,10 @@ function anaData(){
   const win = fin[0].el, top5 = fin.slice(0, 5).reduce((s,r) => s + r.el, 0) / Math.min(5, fin.length);
   // this phone's own finish time for each bib: the last pass at the last point
   const lastSp = S.splits.length - 1, own = new Map();
-  if (S.records.some(r => r.split === lastSp)){ const L = maxLap(lastSp); resultsFor(lastSp, L).forEach(x => { if (x.el != null) own.set(x.bib, x.el); }); }
+  if (S.records.some(r => r.split === lastSp)){ const L = Math.min(maxLap(lastSp), Math.max(1, S.laps || 1)); resultsFor(lastSp, L).forEach(x => { if (x.el != null) own.set(x.bib, x.el); }); }
+  // own passes that are clearly before the finish (a checkpoint such as 4km) are not finish times
+  { const offEl = new Map(o.rows.filter(r => r.el != null).map(r => [r.bib, r.el])); const q = [...own].filter(([b]) => offEl.has(b)).map(([b, v]) => v / offEl.get(b)).sort((a, b) => a - b);
+    if (q.length && q[Math.floor(q.length / 2)] < 0.97) own.clear(); }
   const rows = o.rows.map(r => ({...r, a: athleteOf(r.bib), gap: r.el != null ? r.el - win : null, pw: r.el != null ? pct(r.el, win) : null, p5: r.el != null ? pct(r.el, top5) : null, own: own.get(r.bib), d: own.has(r.bib) && r.el != null ? own.get(r.bib) - r.el : null}));
   const finE = rows.filter(r => r.el != null).sort((a,b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.el - b.el);
   const clubs = {};
@@ -1244,7 +1247,10 @@ let resView = "own", anaFilter = "all", offText = "";
    time of the top 5 at the finish, as in the team's analysis reports. */
 function sectorData(){
   const cps = [];
-  S.splits.forEach((_, i) => { for (let L = 1; L <= maxLap(i); L++) cps.push({i, L, d: distKm(i, L)}); });
+  // the race's lap setting decides how many times a point is passed: a further pass (a bib entered twice
+  // at the point) is not another lap
+  const capL = Math.max(1, S.laps || 1);
+  S.splits.forEach((_, i) => { for (let L = 1; L <= Math.min(maxLap(i), capL); L++) cps.push({i, L, d: distKm(i, L)}); });
   cps.sort((a, b) => (a.d ?? (a.L - 1) * 1e4 + a.i) - (b.d ?? (b.L - 1) * 1e4 + b.i) || a.L - b.L || a.i - b.i);
   const off = S.official && S.official.rows.some(r => r.el != null) ? new Map(S.official.rows.filter(r => r.el != null).map(r => [r.bib, r])) : null;
   const lastSp = S.splits.length - 1;
@@ -1260,7 +1266,7 @@ function sectorData(){
   const offPts = (ospl || []).map((lab, k) => ({lab, d: parseFloat(String(lab).normalize("NFKC")) || null, m: new Map([...off].filter(([, r]) => r.sp && r.sp[k] != null).map(([b, r]) => [b, r.sp[k]]))}));
   // an own point recorded on the race's finish line name (e.g. the default "フィニッシュ") that is not the
   // finish (official times are) is called by its distance, or "自分の計測地点"
-  const ownLab = c => c.i === lastSp && off && pointKm(c.i) == null && !lapsOn() ? "自分の計測地点" : pointLabel(c.i, c.L);
+  const ownLab = c => capL === 1 ? (pointKm(c.i) != null ? fmtKm(pointKm(c.i)) : c.i === lastSp && off ? "自分の計測地点" : S.splits[c.i]) : pointLabel(c.i, c.L);
   const ownPts = cps.filter(c => !(off && isFinish(elAt(c)))).map(c => ({lab: ownLab(c), d: c.d ?? (c.L === 1 ? pointKm(c.i) : null), m: elAt(c), own: true}))
     .filter(p => !offPts.some(q => q.d != null && p.d != null && Math.abs(q.d - p.d) < 0.05));
   // a checkpoint passed by only a few athletes (a bib entered twice at the point makes a "2nd lap")
@@ -1482,11 +1488,15 @@ function renderAna(){
     <select id="anaClub" aria-label="所属で絞り込み"><option value="">所属で絞り込み</option>${clubs.map(c => `<option ${anaFilter==="c:"+c?"selected":""}>${esc(c)}</option>`).join("")}</select></div>`;
   const show = rows.filter(r => anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(r.bib) : (r.a?.club || "(所属なし)") === anaFilter.slice(2)));
   const hasOwn = cmp.length > 0;
-  h += `<div class="tbl"><table class="restbl anatbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th><th class="n">タイム・差</th><th class="n">優勝比</th><th class="n">トップ5比</th>${hasOwn ? '<th class="n">自分の計測</th>' : ""}</tr></thead><tbody>` +
+  // the last checkpoint (own timing or official split) and the time from there to the official finish
+  const SD = sectorData(), lk = SD ? SD.secs.length - 1 : -1, cpLab = SD ? SD.labels[lk - 1] : "";
+  const cpCells = b => { if (!SD) return ""; const p = SD.T[lk - 1].get(b), v = SD.secs[lk].get(b);
+    return `<td class="n num">${p != null ? fmtEl(p) + `<div class="lr">${SD.prank[lk - 1].get(b) ?? ""}${SD.prank[lk - 1].has(b) ? "位" : ""}</div>` : "—"}</td><td class="n num">${v != null ? fmtEl(v) + `<div class="lr">${SD.srank[lk].get(b) ?? ""}${SD.srank[lk].has(b) ? "位" : ""}</div>` : "—"}</td>`; };
+  h += `<div class="tbl"><table class="restbl anatbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th><th class="n">公式ゴール・差</th><th class="n">優勝比</th><th class="n">トップ5比</th>${SD ? `<th class="n">${esc(cpLab)} 通過</th><th class="n">${esc(cpLab)}→ゴール</th>` : ""}${hasOwn ? '<th class="n">自分の計測</th>' : ""}</tr></thead><tbody>` +
     show.map(r => `<tr class="${r.rank===1?"lead":""}"><td class="rank">${r.el != null ? r.rank ?? "" : `<small class="muted">${esc(r.status)}</small>`}</td>
       <td class="bibcell" data-look="${esc(r.bib)}">${esc(r.bib)}</td><td>${S.favs.includes(r.bib) ? '<span class="favmark">★</span>' : ""}${nm(r)}${r.a?.club ? `<div class="club">${esc(r.a.club)}</div>` : ""}</td>
       <td class="n num">${r.el != null ? fmtEl(r.el) + `<div class="lr">${r.gap ? "+" + fmtEl(r.gap) : "トップ"}</div>` : "—"}</td>
-      <td class="n num">${r.el != null && r.rank !== 1 ? sg(r.pw) : ""}</td><td class="n num">${r.el != null ? sg(r.p5) : ""}</td>
+      <td class="n num">${r.el != null && r.rank !== 1 ? sg(r.pw) : ""}</td><td class="n num">${r.el != null ? sg(r.p5) : ""}</td>${cpCells(r.bib)}
       ${hasOwn ? `<td class="n num ${r.d != null && Math.abs(r.d) >= 1000 ? "warnc" : ""}">${r.d != null ? (r.d >= 0 ? "+" : "") + (r.d/1000).toFixed(1) + "秒" : "—"}</td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
   h += renderSectors(b => { const r = rows.find(x => x.bib === b), a = athleteOf(b); return anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(b) : (a?.club || "(所属なし)") === anaFilter.slice(2)); });
   h += `<h3>所属別</h3><div class="tbl"><table class="restbl anatbl clubtbl"><thead><tr><th>所属</th><th class="n">完走</th><th class="n">最上位</th><th class="n">10位以内</th><th class="n">30位以内</th><th class="n">中央値(優勝比)</th></tr></thead><tbody>` +
