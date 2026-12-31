@@ -491,7 +491,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 11:59";
+const APP_VER = "2026-12-31 12:06";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1257,7 +1257,10 @@ function sectorData(){
   // checkpoints: this phone's own points and the official intermediate times together, in course order;
   // an own point at the same distance as an official one is left out (the official time is used)
   const offPts = (ospl || []).map((lab, k) => ({lab, d: parseFloat(String(lab).normalize("NFKC")) || null, m: new Map([...off].filter(([, r]) => r.sp && r.sp[k] != null).map(([b, r]) => [b, r.sp[k]]))}));
-  const ownPts = cps.filter(c => !(off && isFinish(elAt(c)))).map(c => ({lab: pointLabel(c.i, c.L), d: c.d ?? (c.L === 1 ? pointKm(c.i) : null), m: elAt(c), own: true}))
+  // an own point recorded on the race's finish line name (e.g. the default "フィニッシュ") that is not the
+  // finish (official times are) is called by its distance, or "自分の計測地点"
+  const ownLab = c => c.i === lastSp && off && pointKm(c.i) == null && !lapsOn() ? "自分の計測地点" : pointLabel(c.i, c.L);
+  const ownPts = cps.filter(c => !(off && isFinish(elAt(c)))).map(c => ({lab: ownLab(c), d: c.d ?? (c.L === 1 ? pointKm(c.i) : null), m: elAt(c), own: true}))
     .filter(p => !offPts.some(q => q.d != null && p.d != null && Math.abs(q.d - p.d) < 0.05));
   const pts = [...ownPts, ...offPts].filter(p => p.m.size).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
   let finish;
@@ -1316,7 +1319,7 @@ function renderLastSector(filter){
   const best = L.length ? L[0][1] : 0, sg = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
   const gain = b => { const a = before.get(b), z = fin.get(b); return a == null || z == null ? "" : a > z ? `<span class="up">▲${a - z}</span>` : a < z ? `<span class="down">▼${z - a}</span>` : "±0"; };
   let h = `<h3>最終チェックポイント→ゴール(${esc(D.labels[k - 1])}→フィニッシュ)</h3>
-    <p class="note">最後のチェックポイントからゴールまでのタイム順。区間順位・最速との差・トップ5平均との差(％)・その区間で上げた(▲)／下げた(▼)順位。</p>
+    <p class="note">${D.labels[k - 1] === "自分の計測地点" ? "計測地点の名前に距離を入れると(例:4km)、見出しに距離が出ます。地点名は設定タブで変えられます。" : ""}最後のチェックポイントからゴールまでのタイム順。区間順位・最速との差・トップ5平均との差(％)・その区間で上げた(▲)／下げた(▼)順位。</p>
     <div class="tbl"><table class="restbl anatbl lastsec"><thead><tr><th>区間順位</th><th>ビブ</th><th>選手</th><th class="n">区間タイム・差</th><th class="n">トップ5比</th><th class="n">通過→ゴール順位</th></tr></thead><tbody>` +
     L.map(([b, v]) => { const a = athleteOf(b);
       return `<tr><td class="rank">${D.srank[k].get(b) ?? ""}</td><td class="bibcell" data-look="${esc(b)}">${esc(b)}</td><td>${a ? esc(nmOf(a)) + (a.club ? `<div class="club">${esc(a.club)}</div>` : "") : '<span class="tag warn">未登録</span>'}</td>
