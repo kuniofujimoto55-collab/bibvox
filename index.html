@@ -1388,7 +1388,7 @@ function raceSheets(){            // for the current race S
   // リザルト(+ checkpoints and the last sector)
   const cpN = D ? D.labels.length - 1 : 0, k = D ? D.secs.length - 1 : -1;
   const romOn = rows.some(r => rom(r));
-  const head = ["順位", "ビブ", "氏名", ...(romOn ? ["ローマ字"] : []), "所属", "タイム", "トップ差", "優勝比", "トップ5比"];
+  const head = ["順位", "ビブ", "氏名", ...(romOn ? ["ローマ字"] : []), "所属", "公式ゴールタイム", "トップ差", "優勝比", "トップ5比"];
   const fmt = romOn ? [, , , , , "t", "t", "p", "p"] : [, , , , "t", "t", "p", "p"];
   for (let i = 0; i < cpN; i++){ head.push(`${D.labels[i]} 通過`, `${D.labels[i]} 順位`); fmt.push("t", null); }
   if (D){ head.push(`最終区間 ${D.labels[k - 1]}→ゴール`, "最終区間 順位", "最終区間 トップ5比", "順位の上下"); fmt.push("t", null, "p", null); }
