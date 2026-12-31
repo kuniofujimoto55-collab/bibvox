@@ -490,7 +490,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 11:45";
+const APP_VER = "2026-12-31 11:54";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1292,7 +1292,11 @@ function renderSectors(filter){
   return h;
 }
 function renderAna(){
-  let h = `<h3>公式結果を読み込む</h3>
+  // every race that has official results, so another race's analysis is one tap away
+  const withOff = Object.values(DB.races).filter(r => r.official && r.official.rows && r.official.rows.length).sort((a, b) => ((a.date||"") + a.name).localeCompare((b.date||"") + b.name));
+  const md = d => d ? d.replace(/^\d{4}-0?(\d+)-0?(\d+)$/, "$1/$2") + " " : "";
+  let h = withOff.length > 1 || (withOff.length === 1 && withOff[0] !== S) ? `<h3>公式結果のあるレース</h3><div class="seg anaraces">${withOff.map(r => `<button data-race="${esc(r.id)}" aria-pressed="${r === S}">${esc(md(r.date) + r.name)}</button>`).join("")}</div>` : "";
+  h += `<h3>公式結果を読み込む</h3>
     <div class="row"><button class="btn primary" id="offFile">リザルト(PDF・CSV・リンクのファイル)を選ぶ</button><input type="file" id="offIn" accept=".pdf,.csv,.txt,application/pdf,text/csv,text/plain" hidden>
     <button class="btn" id="pasteRace">共有リンクを貼り付け</button></div>
     <details ${offText ? "open" : ""}><summary class="note" style="cursor:pointer">結果の表を貼り付けて読み込む(大会サイトからのコピーなど)</summary>
