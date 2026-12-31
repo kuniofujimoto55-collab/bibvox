@@ -213,6 +213,7 @@ tr.lead .rank{color:var(--accent)}
 .spycard .splits{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.85em;color:var(--muted)}
 .spycard .splits b{color:var(--ink);font-family:var(--f-num);font-size:1.15em;font-weight:600}
 .seg{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.up{color:#0a7a3d;font-weight:700}.down{color:#c2410c;font-weight:700}
 .seg button{border:1.5px solid var(--line);background:transparent;border-radius:99px;padding:4px 12px;font-weight:700;font-size:.88em}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--snow);border-color:var(--ink)}
 .search{width:100%;border:1.5px solid var(--line);background:var(--snow);border-radius:8px;padding:8px 10px;margin-bottom:8px}
@@ -490,7 +491,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 11:54";
+const APP_VER = "2026-12-31 11:59";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1182,15 +1183,24 @@ function exportResults(r){
   const o = r.official; if (!o) return null;
   return JSON.stringify({app:"BibVox", kind:"results", v:1, race:{name:r.name, date:r.date||"", venue:r.venue||""}, rows:o.rows.map(x => { const t = [x.rank ?? "", x.bib, x.el ?? "", x.status || ""]; if (x.sp) t.push(x.sp.map(v => v ?? "")); return t; }), src:o.src || "", ...(o.spl ? {spl:o.spl} : {})});
 }
+// the race on this phone that the results belong to: same date and name, or same date and the same
+// bib numbers (a start list read from the PDF on the phone can be named a little differently);
+// a race with this phone's own timing is preferred
+function findResultRace(x){
+  const bibs = new Set(x.rows.map(r => String(r[1])));
+  const same = r => r.athletes.length && r.athletes.length === bibs.size && r.athletes.every(a => bibs.has(String(a.bib)));
+  const C = Object.values(DB.races).filter(r => !r.sample && (r.date||"") === (x.race.date||"") && (r.name === x.race.name || same(r)));
+  return C.sort((a, b) => (b.records.length > 0) - (a.records.length > 0) || (b.name === x.race.name) - (a.name === x.race.name))[0] || null;
+}
 function offRows(d){ return d.rows.map(([rank, bib, el, status, sp]) => Object.assign({rank: rank === "" ? null : +rank, bib: String(bib), el: el === "" ? null : +el, status: status || ""}, Array.isArray(sp) ? {sp: sp.map(v => v === "" || v == null ? null : +v)} : {})); }
 function receiveResults(d){
   // one link may carry the results of several races (kind "results" with a list)
   if (Array.isArray(d.list)){
     const done = [], miss = [];
     // the link can also carry the start lists, so the results go in even on a phone without the races
-    if (d.start && Array.isArray(d.start.races)) expandRaces(d.start).forEach(r => { if (!Object.values(DB.races).some(y => y.name === r.name && (y.date||"") === (r.date||""))) importRace({race:r}, true); });
+    if (d.start && Array.isArray(d.start.races)) expandRaces(d.start).forEach(r => { if (!findResultRace({race:r, rows:(r.athletes||[]).map(a => ["", a.bib])})) importRace({race:r}, true); });
     d.list.forEach(x => {
-      const r = Object.values(DB.races).find(y => y.name === x.race.name && (y.date||"") === (x.race.date||""));
+      const r = findResultRace(x);
       if (!r){ miss.push(x.race.name); return; }
       r.official = {rows: offRows(x), src: x.src || d.src || "共有リンク", at: Date.now(), spl: x.spl || null}; r.sample = false; done.push(r);
     });
@@ -1244,13 +1254,18 @@ function sectorData(){
   const isFinish = m => { const r = [...m].filter(([b]) => off.has(b)).map(([b, v]) => v / off.get(b).el).sort((a,b) => a-b); return r.length && r[Math.floor(r.length/2)] > 0.97; };
   // official intermediate times (e.g. the 5km split in the results) are used instead of this phone's own
   const ospl = off && S.official.spl && S.official.spl.length ? S.official.spl : null;
-  const points = ospl ? [] : cps.filter(c => !(off && isFinish(elAt(c))));
-  const el = ospl ? ospl.map((_, k) => new Map([...off].filter(([, r]) => r.sp && r.sp[k] != null).map(([b, r]) => [b, r.sp[k]]))) : points.map(elAt);
+  // checkpoints: this phone's own points and the official intermediate times together, in course order;
+  // an own point at the same distance as an official one is left out (the official time is used)
+  const offPts = (ospl || []).map((lab, k) => ({lab, d: parseFloat(String(lab).normalize("NFKC")) || null, m: new Map([...off].filter(([, r]) => r.sp && r.sp[k] != null).map(([b, r]) => [b, r.sp[k]]))}));
+  const ownPts = cps.filter(c => !(off && isFinish(elAt(c)))).map(c => ({lab: pointLabel(c.i, c.L), d: c.d ?? (c.L === 1 ? pointKm(c.i) : null), m: elAt(c), own: true}))
+    .filter(p => !offPts.some(q => q.d != null && p.d != null && Math.abs(q.d - p.d) < 0.05));
+  const pts = [...ownPts, ...offPts].filter(p => p.m.size).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
   let finish;
   if (off){ finish = new Map([...off].map(([b, r]) => [b, r.el])); }
-  else if (points.length){ finish = el[el.length - 1]; points.pop(); el.pop(); }
-  if (!finish || !el.length) return null;          // needs at least one intermediate point and a finish
-  const labels = [...(ospl || points.map(c => pointLabel(c.i, c.L))), "フィニッシュ"];
+  else if (pts.length){ finish = pts.pop().m; }
+  if (!finish || !pts.length) return null;          // needs at least one intermediate point and a finish
+  const el = pts.map(p => p.m);
+  const labels = [...pts.map(p => p.lab), "フィニッシュ"];
   const T = [...el, finish];                            // elapsed at each checkpoint
   const order = [...finish].sort((a, b) => a[1] - b[1]).map(([b]) => b);
   const finRank = new Map(order.map((b, i) => [b, off?.get(b)?.rank ?? i + 1]));
@@ -1267,7 +1282,7 @@ function sectorData(){
   const rankMap = m => { const L = [...m].filter(([b]) => !sus.has(b)).sort((a, b) => a[1] - b[1]); return new Map(L.map(([b], i) => [b, i + 1])); };
   const srank = secs.map(rankMap), prank = T.map(rankMap);
   const bibs = [...new Set(T.slice(0, -1).flatMap(m => [...m.keys()]))].sort((a, b) => (finRank.get(a) ?? 1e9) - (finRank.get(b) ?? 1e9));
-  return {labels, T, secs, base, srank, prank, bibs: bibs.filter(b => !sus.has(b)), sus: bibs.filter(b => sus.has(b)), finRank, off: !!off, ospl: !!ospl};
+  return {labels, T, secs, base, srank, prank, bibs: bibs.filter(b => !sus.has(b)), sus: bibs.filter(b => sus.has(b)), finRank, off: !!off, ospl: !!ospl, src: pts.some(p => p.own) ? (ospl ? "自分の計測+公式の途中計時" : "自分の計測") : "公式の途中計時"};
 }
 function renderSectors(filter){
   const D = sectorData(); if (!D) return "";
@@ -1275,7 +1290,7 @@ function renderSectors(filter){
   const names = labels.map((l, k) => `${k ? labels[k-1] : "スタート"}→${l}`);
   const sg = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
   const show = bibs.filter(filter);
-  let h = `<h3>区間分析(${D.ospl ? "公式の途中計時" : "自分の計測" + (D.off ? "+公式フィニッシュ" : "")})</h3>
+  let h = `<h3>区間分析(${D.src}${D.off ? "+公式フィニッシュ" : ""})</h3>
     <p class="note">区間ごとのタイムを、ゴール順トップ5の平均区間タイムと比べて何％遅いか。下の数字は区間順位。いちばん遅れた区間をオレンジで示します。右端は通過順位の推移。</p>
     <div class="tbl"><table class="restbl laptbl sectbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th>${names.map(n => `<th class="n">${esc(n)}</th>`).join("")}<th>通過順位</th></tr></thead><tbody>` +
     show.map(b => {
@@ -1289,6 +1304,24 @@ function renderSectors(filter){
   if (D.sus.length) h += `<p class="note warnnote">要確認 ${D.sus.length} 名(ビブ ${D.sus.map(esc).join("・")}):ある区間がほかの区間より極端に速く、実際のスタートがスタートリストの時刻とずれている可能性があります。スタート時刻を直すと区間分析に入ります。</p>`;
   const miss2 = miss - D.sus.length;
   if (miss2 > 0) h += `<p class="note">途中の計測がない ${miss2} 名は表に出していません。</p>`;
+  return h;
+}
+/* The last checkpoint to the finish: the final sector of every athlete, ranked, compared with the
+   top 5 of the finish, with the places won or lost on the way in. */
+function renderLastSector(filter){
+  const D = sectorData();
+  if (!D) return `<h3>最終チェックポイント→ゴール</h3><p class="note">途中のチェックポイントのタイムがないため出せません。公式リザルトに途中計時がないレース(女子5kmなど)は、BibVoxでゴール前のチェックポイントを計測すると、そこからゴールまでを分析できます。</p>`;
+  const k = D.secs.length - 1, m = D.secs[k], before = D.prank[k - 1], fin = D.prank[k];
+  const L = [...m].filter(([b]) => D.bibs.includes(b) && filter(b)).sort((a, b) => a[1] - b[1]);
+  const best = L.length ? L[0][1] : 0, sg = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+  const gain = b => { const a = before.get(b), z = fin.get(b); return a == null || z == null ? "" : a > z ? `<span class="up">▲${a - z}</span>` : a < z ? `<span class="down">▼${z - a}</span>` : "±0"; };
+  let h = `<h3>最終チェックポイント→ゴール(${esc(D.labels[k - 1])}→フィニッシュ)</h3>
+    <p class="note">最後のチェックポイントからゴールまでのタイム順。区間順位・最速との差・トップ5平均との差(％)・その区間で上げた(▲)／下げた(▼)順位。</p>
+    <div class="tbl"><table class="restbl anatbl lastsec"><thead><tr><th>区間順位</th><th>ビブ</th><th>選手</th><th class="n">区間タイム・差</th><th class="n">トップ5比</th><th class="n">通過→ゴール順位</th></tr></thead><tbody>` +
+    L.map(([b, v]) => { const a = athleteOf(b);
+      return `<tr><td class="rank">${D.srank[k].get(b) ?? ""}</td><td class="bibcell" data-look="${esc(b)}">${esc(b)}</td><td>${a ? esc(nmOf(a)) + (a.club ? `<div class="club">${esc(a.club)}</div>` : "") : '<span class="tag warn">未登録</span>'}</td>
+        <td class="n num">${fmtEl(v)}<div class="lr">${v > best ? "+" + fmtEl(v - best) : "最速"}</div></td><td class="n num">${D.base[k] ? sg((v / D.base[k] - 1) * 100) : ""}</td>
+        <td class="n num">${before.get(b) ?? "—"}→${fin.get(b) ?? "—"} ${gain(b)}</td></tr>`; }).join("") + `</tbody></table></div>`;
   return h;
 }
 function renderAna(){
@@ -1327,6 +1360,7 @@ function renderAna(){
       <td class="n num">${r.el != null && r.rank !== 1 ? sg(r.pw) : ""}</td><td class="n num">${r.el != null ? sg(r.p5) : ""}</td>
       ${hasOwn ? `<td class="n num ${r.d != null && Math.abs(r.d) >= 1000 ? "warnc" : ""}">${r.d != null ? (r.d >= 0 ? "+" : "") + (r.d/1000).toFixed(1) + "秒" : "—"}</td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
   h += renderSectors(b => { const r = rows.find(x => x.bib === b), a = athleteOf(b); return anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(b) : (a?.club || "(所属なし)") === anaFilter.slice(2)); });
+  h += renderLastSector(b => { const a = athleteOf(b); return anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(b) : (a?.club || "(所属なし)") === anaFilter.slice(2)); });
   h += `<h3>所属別</h3><div class="tbl"><table class="restbl anatbl clubtbl"><thead><tr><th>所属</th><th class="n">完走</th><th class="n">最上位</th><th class="n">10位以内</th><th class="n">30位以内</th><th class="n">中央値(優勝比)</th></tr></thead><tbody>` +
     clubRows.map(c => `<tr><td>${esc(c.club)}</td><td class="n num">${c.n}</td><td class="n num">${c.best}位</td><td class="n num">${c.top10 || ""}</td><td class="n num">${c.top30 || ""}</td><td class="n num">${sg(c.med)}</td></tr>`).join("") + `</tbody></table></div>`;
   if (hasOwn){
