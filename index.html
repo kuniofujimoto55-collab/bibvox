@@ -493,7 +493,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 12:51";
+const APP_VER = "2026-12-31 12:55";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1866,6 +1866,29 @@ function renderRes(){
   if (resView === "ana") return sw + renderAna();
   return sw + renderResOwn();
 }
+// official finish of a bib (null without official results)
+const offOf = b => S.official ? S.official.rows.find(r => r.bib === String(b)) || null : null;
+let resOff = false;
+// the race's results: official finish with this phone's checkpoints (and official splits) and the
+// time from each checkpoint to the finish
+function renderResOff(){
+  const A = anaData(); if (!A) return `<div class="empty">公式結果がありません。</div>`;
+  const D = sectorData(), cpn = D ? D.labels.length - 1 : 0, k = D ? D.secs.length - 1 : -1;
+  const q = query.trim().toLowerCase();
+  const rows = [...A.rows].sort((a, b) => (a.el == null) - (b.el == null) || (a.rank ?? 1e9) - (b.rank ?? 1e9))
+    .filter(r => !q || r.bib.includes(q) || (r.a?.name || "").toLowerCase().includes(q) || (r.a?.ja || "").includes(q) || (r.a?.club || "").toLowerCase().includes(q));
+  const rk = (m, b) => m.has(b) ? `<div class="lr">${m.get(b)}位</div>` : "";
+  let h = `<input class="search" id="q" placeholder="名前・ビブ・所属で絞り込み" value="${esc(query)}">`;
+  h += `<div class="tbl"><table class="restbl"><thead><tr><th>順位</th><th>ビブ</th><th>選手</th><th class="n">公式ゴール</th><th class="n">差</th>` +
+    (D ? D.labels.slice(0, cpn).map(l => `<th class="n">${esc(l)} 通過</th>`).join("") + `<th class="n">${esc(D.labels[k - 1])}→ゴール</th>` : "") + `</tr></thead><tbody>` +
+    rows.map(r => `<tr class="${r.rank === 1 ? "lead" : ""}"><td class="rank">${r.el != null ? r.rank ?? "" : `<small class="muted">${esc(r.status)}</small>`}</td>
+      <td class="bibcell" data-look="${esc(r.bib)}">${esc(r.bib)}</td><td>${r.a ? esc(nmOf(r.a)) + (r.a.club ? `<div class="club">${esc(r.a.club)}</div>` : "") : '<span class="tag warn">未登録</span>'}</td>
+      <td class="n num">${r.el != null ? fmtEl(r.el) : "—"}</td><td class="n num behind">${r.el == null ? "" : r.rank === 1 ? "—" : "+" + fmtEl(r.gap)}</td>` +
+      (D ? D.T.slice(0, cpn).map((m, i) => `<td class="n num">${m.has(r.bib) ? fmtEl(m.get(r.bib)) + rk(D.prank[i], r.bib) : "—"}</td>`).join("") +
+        `<td class="n num lastcol">${D.secs[k].has(r.bib) ? fmtEl(D.secs[k].get(r.bib)) + rk(D.srank[k], r.bib) : "—"}</td>` : "") + `</tr>`).join("") + `</tbody></table></div>`;
+  h += `<p class="note">順位とゴールタイムは公式結果。${D ? `通過タイムは${esc(D.src)}、「→ゴール」は公式ゴールタイムから最後の地点の通過を引いたタイムです。` : ""}区間ごとの分析は「公式結果・分析」にあります。</p>`;
+  return h;
+}
 function renderResOwn(){
   if (resSplit == null || resSplit >= S.splits.length) resSplit = S.splits.length - 1;
   const ml = maxLap(resSplit);
@@ -1877,10 +1900,13 @@ function renderResOwn(){
   if (favs.length){
     h += `<h3>注目選手</h3><div class="spy">` + favs.map(a => {
       const cells = S.splits.map((s,i) => { const x = latest(a.bib, i); return `<span>${esc(x ? pointLabel(i, x.lap) : s)} <b>${x ? fmtEl(x.el) : "—"}</b>${x && x.rank ? ` ${x.rank}位 ${x.behind ? "+"+fmtEl(x.behind) : ""}` : ""}</span>`; }).join("");
-      return `<div class="spycard"><span class="bibcell">${esc(a.bib)}</span><span class="name">${esc(nmOf(a))} <span class="muted" style="font-weight:400">${esc([a.cat, a.club].filter(Boolean).join(" ・ "))}</span></span><button class="star on" data-fav="${esc(a.bib)}" aria-label="注目を外す">★</button><div class="splits">${cells}</div></div>`;
+      const fo = offOf(a.bib); const offCell = fo ? `<span>公式ゴール <b>${fo.el != null ? fmtEl(fo.el) : esc(fo.status)}</b>${fo.el != null ? ` ${fo.rank}位` : ""}</span>` : "";
+      return `<div class="spycard"><span class="bibcell">${esc(a.bib)}</span><span class="name">${esc(nmOf(a))} <span class="muted" style="font-weight:400">${esc([a.cat, a.club].filter(Boolean).join(" ・ "))}</span></span><button class="star on" data-fav="${esc(a.bib)}" aria-label="注目を外す">★</button><div class="splits">${cells}${offCell}</div></div>`;
     }).join("") + `</div>`;
   }
-  h += `<h3>ポイント別</h3><div class="seg">` + S.splits.map((s,i) => `<button aria-pressed="${i===resSplit}" data-rs="${i}">${esc(s)}</button>`).join("") + `</div>`;
+  h += `<h3>ポイント別</h3><div class="seg">` + S.splits.map((s,i) => `<button aria-pressed="${!resOff && i===resSplit}" data-rs="${i}">${esc(s)}</button>`).join("") +
+    (S.official ? `<button aria-pressed="${resOff}" data-ro="1">リザルト(公式ゴール)</button>` : "") + `</div>`;
+  if (resOff && S.official) return h + renderResOff();
   if (ml > 1 || (S.laps || 1) > 1) h += `<div class="seg">` + Array.from({length: Math.max(ml, 1)}, (_, k) => `<button aria-pressed="${k + 1 === resLap}" data-rl="${k + 1}">${distKm(resSplit, k + 1) != null ? `${fmtKm(distKm(resSplit, k + 1))}(${k + 1}周)` : `${k + 1}周目`}</button>`).join("") + `</div>`;
   h += `<input class="search" id="q" placeholder="名前・ビブ・国・所属で絞り込み" value="${esc(query)}">`;
   const q = query.trim().toLowerCase();
@@ -1891,11 +1917,11 @@ function renderResOwn(){
   if (FC) h += `<div class="fisbox"><b>FISポイント${FC.final ? "" : "(暫定)"}</b> ペナルティ <b class="num">${FC.pen.toFixed(2)}</b>
     <span class="muted">= 上位5人の持ち点 ${FC.top.map(v => v.toFixed(2)).join(" / ")} から最高・最低を除いた3人の合計 ÷ 3.5 = ${FC.calc.toFixed(2)}${FC.pen !== FC.calc ? `(${FC.cat.label}のため ${FC.pen.toFixed(2)})` : ""} ・ F=${FC.F}</span></div>`;
   if (!rows.length) h += `<div class="empty">このポイントの通過記録はまだありません。</div>`;
-  else h += `<div class="tbl"><table class="restbl"><thead><tr><th>順位</th><th></th><th>ビブ</th><th>選手</th><th>カテゴリ</th><th class="n">タイム</th><th class="n">差</th>${resLap > 1 ? '<th class="n">ラップ(順位)</th>' : ""}${FC ? '<th class="n">FISポイント</th><th class="n">レースP</th><th class="n">持ち点</th>' : ""}</tr></thead><tbody>` +
+  else h += `<div class="tbl"><table class="restbl"><thead><tr><th>順位</th><th></th><th>ビブ</th><th>選手</th><th>カテゴリ</th><th class="n">タイム</th><th class="n">差</th>${resLap > 1 ? '<th class="n">ラップ(順位)</th>' : ""}${S.official ? '<th class="n">公式ゴール(順位)</th><th class="n">→ゴール</th>' : ""}${FC ? '<th class="n">FISポイント</th><th class="n">レースP</th><th class="n">持ち点</th>' : ""}</tr></thead><tbody>` +
     rows.map(x => `<tr class="${x.rank===1?"lead":""} ${x.r.id === S.lastRec ? "justnow" : ""}"><td class="rank">${x.rank ?? "—"}</td>
       <td><button class="star ${S.favs.includes(x.bib)?"on":""}" data-fav="${x.bib}" aria-label="注目に追加">★</button></td>
       <td class="bibcell" data-look="${x.bib}">${x.bib}</td><td>${x.a ? esc(nmOf(x.a)) + ((x.a.ja && x.a.name) || x.a.club ? `<div class="club">${esc([x.a.ja ? x.a.name : "", x.a.club].filter(Boolean).join(" ・ "))}</div>` : "") : '<span class="tag warn">未登録</span>'}</td><td class="muted">${esc(x.a?.cat||"")}</td>
-      <td class="n num">${fmtEl(x.el)}</td><td class="n num behind">${x.rank===1 ? "—" : x.behind != null ? "+"+fmtEl(x.behind) : ""}</td>${resLap > 1 ? `<td class="n num">${x.lapTime != null ? fmtEl(x.lapTime) + `<div class="lr">${LR.get(x.bib) ?? ""}位</div>` : "—"}</td>` : ""}${FC ? (() => { const f = FC.map.get(x.bib), own = ownPts(x.a); return `<td class="n num fispts">${f ? f.pts.toFixed(2) : ""}${f && isFinite(own) && f.pts < own ? ' <span class="tag ok">更新</span>' : ""}</td><td class="n num muted">${f ? f.rp.toFixed(2) : ""}</td><td class="n num muted">${isFinite(own) ? own.toFixed(2) : "—"}</td>`; })() : ""}</tr>`).join("") +
+      <td class="n num">${fmtEl(x.el)}</td><td class="n num behind">${x.rank===1 ? "—" : x.behind != null ? "+"+fmtEl(x.behind) : ""}</td>${resLap > 1 ? `<td class="n num">${x.lapTime != null ? fmtEl(x.lapTime) + `<div class="lr">${LR.get(x.bib) ?? ""}位</div>` : "—"}</td>` : ""}${S.official ? (() => { const f = offOf(x.bib); return `<td class="n num">${f && f.el != null ? fmtEl(f.el) + `<div class="lr">${f.rank}位</div>` : f ? `<small class="muted">${esc(f.status)}</small>` : "—"}</td><td class="n num lastcol">${f && f.el != null && x.el != null && f.el > x.el ? fmtEl(f.el - x.el) : "—"}</td>`; })() : ""}${FC ? (() => { const f = FC.map.get(x.bib), own = ownPts(x.a); return `<td class="n num fispts">${f ? f.pts.toFixed(2) : ""}${f && isFinite(own) && f.pts < own ? ' <span class="tag ok">更新</span>' : ""}</td><td class="n num muted">${f ? f.rp.toFixed(2) : ""}</td><td class="n num muted">${isFinite(own) ? own.toFixed(2) : "—"}</td>`; })() : ""}</tr>`).join("") +
     `</tbody></table></div>`;
   h += renderLapTable(resSplit);
   if (S.fisRace && !FC) h += `<p class="note">FISポイントは「${esc(pointLabel(FZ.split, FZ.lap))}」の結果で計算します。</p>`;
@@ -2118,17 +2144,20 @@ function csv(){
   cps.sort((a, b) => (a.d ?? (a.L - 1) * 1e4 + a.i) - (b.d ?? (b.L - 1) * 1e4 + b.i) || a.L - b.L || a.i - b.i);
   const res = cps.map(c => { const m = new Map(); resultsFor(c.i, c.L).forEach(x => m.set(x.bib, x)); return m; });
   const lrs = cps.map(c => c.L > 1 ? lapRankMap(c.i, c.L) : null);
-  const head = ["最終順位","ビブ","日本語名","名前","所属","国/カテゴリ","FISコード","持ち点"];
+  const head = ["最終順位","ビブ","日本語名","名前","所属","国/カテゴリ","FISコード","持ち点", ...(S.official ? ["公式順位","公式ゴールタイム","公式トップ差"] : [])];
   cps.forEach(c => { const n = pointLabel(c.i, c.L); head.push(`${n} タイム`, `${n} 順位`, `${n} トップ差`); if (c.L > 1) head.push(`${n} ラップ`, `${n} ラップ順位`); });
   if (FCv) head.push("FISポイント", "レースP");
   head.push("レース名", "日付", "場所");
-  const bibs = [...new Set(S.records.filter(r => r.bib).map(r => r.bib))];
+  const bibs = [...new Set([...S.records.filter(r => r.bib).map(r => r.bib), ...(S.official ? S.official.rows.map(r => r.bib) : [])])];
   const prog = b => { for (let k = cps.length - 1; k >= 0; k--){ const x = res[k].get(b); if (x && x.el != null) return {k, rank: x.rank}; } return {k: -1, rank: 1e9}; };
-  bibs.sort((a, b) => { const A = prog(a), B = prog(b); return B.k - A.k || A.rank - B.rank || (+a) - (+b); });
+  const offWin = S.official ? Math.min(...S.official.rows.filter(r => r.el != null).map(r => r.el)) : 0;
+  // with official results the order is the official order (finishers first)
+  if (S.official) bibs.sort((a, b) => { const A = offOf(a), B = offOf(b); return (!A || A.el == null) - (!B || B.el == null) || (A?.rank ?? 1e9) - (B?.rank ?? 1e9) || (+a) - (+b); });
+  else bibs.sort((a, b) => { const A = prog(a), B = prog(b); return B.k - A.k || A.rank - B.rank || (+a) - (+b); });
   const last = cps.length - 1;
   const rows = [head, ...bibs.map(b => {
     const a = athleteOf(b), fin = last >= 0 ? res[last].get(b) : null;
-    const row = [fin?.rank ?? "", b, a?.ja ?? "", a?.name ?? "", a?.club ?? "", a?.cat ?? "", a?.code ?? "", isFinite(ownPts(a)) ? ownPts(a).toFixed(2) : ""];
+    const row = [S.official ? (f => f ? (f.el != null ? f.rank : f.status) : "")(offOf(b)) : fin?.rank ?? "", b, a?.ja ?? "", a?.name ?? "", a?.club ?? "", a?.cat ?? "", a?.code ?? "", isFinite(ownPts(a)) ? ownPts(a).toFixed(2) : "", ...(S.official ? (f => [f ? (f.el != null ? f.rank : f.status) : "", f && f.el != null ? fmtEl(f.el) : "", f && f.el != null ? (f.el === offWin ? "0:00.0" : "+" + fmtEl(f.el - offWin)) : ""])(offOf(b)) : [])];
     cps.forEach((c, k) => { const x = res[k].get(b);
       row.push(x && x.el != null ? fmtEl(x.el) : "", x?.rank ?? "", x && x.el != null ? (x.rank === 1 ? "0:00.0" : "+" + fmtEl(x.behind)) : "");
       if (c.L > 1) row.push(x && x.lapTime != null ? fmtEl(x.lapTime) : "", x && x.lapTime != null ? lrs[k].get(b) ?? "" : ""); });
@@ -2535,7 +2564,8 @@ $("#pane").addEventListener("click", async e => {
   if (d.edit){ if (locked()) return; editId = d.edit; targetId = null; buf = ""; renderReadout(); window.scrollTo({top:0, behavior:"smooth"}); toast("新しい番号を入力してください(キー・音声・カメラ)"); return; }
   if (d.rm){ if (armed === d.rm){ S.records = S.records.filter(r => r.id !== d.rm); armed = null; save(); renderAll(); } else { armed = d.rm; renderPane(); disarmSoon(); } return; }
   if (d.fav){ S.favs = S.favs.includes(d.fav) ? S.favs.filter(x => x !== d.fav) : [...S.favs, d.fav]; save(); renderPane(); return; }
-  if (d.rs){ resSplit = +d.rs; resLap = null; renderPane(); return; }
+  if (d.rs){ resSplit = +d.rs; resLap = null; resOff = false; renderPane(); return; }
+  if (d.ro){ resOff = true; renderPane(); return; }
   if (d.rl){ resLap = +d.rl; renderPane(); return; }
   if (d.rv){ resView = d.rv; renderPane(); return; }
   if (d.af){ anaFilter = d.af; renderPane(); return; }
