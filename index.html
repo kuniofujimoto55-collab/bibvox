@@ -245,6 +245,7 @@ textarea{resize:vertical}
 .restbl td:nth-child(4) .club{max-width:none}
 .fisset{border:1.5px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:8px}
 .chk{display:flex;gap:8px;align-items:center;font-weight:700}
+.favsel{flex-wrap:nowrap}.favsel .field{flex:1 1 0;min-width:0}.favsel select{width:100%}
 .chk input{width:20px;height:20px}
 .manual{display:flex;flex-wrap:wrap;gap:8px;align-items:end;border:1.5px solid var(--line);border-radius:10px;padding:10px}
 .newrace{border:2px solid var(--sel);border-radius:10px;padding:12px;display:grid;gap:10px;margin-top:8px}
@@ -493,7 +494,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 15:05";
+const APP_VER = "2026-12-31 15:11";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1322,7 +1323,7 @@ function renderSectors(filter){
   if (miss2 > 0) h += `<p class="note">途中の計測がない ${miss2} 名は表に出していません。</p>`;
   return h;
 }
-let favSel = "", favAllOn = true;
+let favClub = "", favCatV = "", favAllOn = true;
 /* The last checkpoint to the finish: the final sector of every athlete, ranked, compared with the
    top 5 of the finish, with the places won or lost on the way in. */
 // why there is no checkpoint for the last sector, and own timing of this race kept in another race
@@ -2010,12 +2011,13 @@ function renderStart(){
     ${colCats.length ? `<optgroup label="カテゴリ">${colCats.map(c => `<option value="c:${esc(c)}">${esc(c)}</option>`).join("")}</optgroup>` : ""}</select>
     <select id="colVal" aria-label="色">${Object.entries(BIB_COLORS).map(([k,v]) => `<option value="${k}">${v}</option>`).join("")}</select>
     <button class="btn" id="colApply">まとめて色を付ける</button></div>`;
-  // ★ (注目) by club or category, for this race or every race that has those athletes
-  if (S.athletes.length && (colClubs.length || colCats.length)) h += `<h3>★注目をまとめて付ける</h3><p class="note">所属・カテゴリごとに★を付けます。★の選手は結果の上にカードで出て、分析も「★注目」で絞り込めます。</p><div class="row" style="margin-bottom:8px">
-    <select id="favCat" aria-label="★を付ける選手">${colClubs.length ? `<optgroup label="所属">${colClubs.map(c => `<option value="k:${esc(c)}" ${favSel === "k:" + c ? "selected" : ""}>${esc(c)}</option>`).join("")}</optgroup>` : ""}
-    ${colCats.length ? `<optgroup label="カテゴリ">${colCats.map(c => `<option value="c:${esc(c)}" ${favSel === "c:" + c ? "selected" : ""}>${esc(c)}</option>`).join("")}</optgroup>` : ""}</select>
-    <label class="chk"><input type="checkbox" id="favAll" ${favAllOn ? "checked" : ""}> 全レースに</label></div>
-    <div class="row" style="margin-bottom:8px"><button class="btn primary" id="favOn">★を付ける</button><button class="btn" id="favOff">★を外す</button></div>`;
+  // ★ (注目) by club and/or 国/カテゴリ, side by side, for this race or every race
+  if (S.athletes.length && (colClubs.length || colCats.length)) h += `<h3>★注目をまとめて付ける</h3><p class="note">所属と国/カテゴリを選んで★を付けます(両方選ぶと両方に当てはまる選手)。★の選手は結果の上にカードで出て、分析も「★注目」で絞り込めます。</p>
+    <div class="row favsel" style="margin-bottom:8px">
+      <div class="field"><label for="favClub">所属</label><select id="favClub"><option value="">(指定なし)</option>${colClubs.map(c => `<option value="${esc(c)}" ${favClub === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+      <div class="field"><label for="favCatSel">国/カテゴリ</label><select id="favCatSel"><option value="">(指定なし)</option>${colCats.map(c => `<option value="${esc(c)}" ${favCatV === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div></div>
+    <div class="row" style="margin-bottom:8px"><button class="btn primary" id="favOn">★を付ける</button><button class="btn" id="favOff">★を外す</button>
+      <label class="chk"><input type="checkbox" id="favAll" ${favAllOn ? "checked" : ""}> 全レースに</label></div>`;
   h += `<h3>スタート方式</h3><div class="seg">
     <button data-st="interval" aria-pressed="${S.startType==="interval"}">インターバル(個別スタート)</button>
     <button data-st="mass" aria-pressed="${S.startType==="mass"}">マス(一斉)</button></div>`;
@@ -2659,13 +2661,16 @@ $("#pane").addEventListener("click", async e => {
       const hit = a => c === "*" || (c === "★" ? S.favs.includes(a.bib) : c.startsWith("k:") ? (a.club || "") === c.slice(2) : c.startsWith("c:") ? (a.cat || "") === c.slice(2) : false);
       S.athletes.forEach(a => { if (hit(a)){ a.col = v; n++; } });
       save(); renderAll(); toast(`${n} 名のビブを「${BIB_COLORS[v]}」にしました`); break; }
-    case "favOn": case "favOff": { const c = $("#favCat").value, on = t.id === "favOn", all = $("#favAll").checked; favSel = c; favAllOn = all;
-      const hit = a => c.startsWith("k:") ? (a.club || "") === c.slice(2) : c.startsWith("c:") ? (a.cat || "") === c.slice(2) : false;
+    case "favOn": case "favOff": { const kc = $("#favClub").value, cc = $("#favCatSel").value, on = t.id === "favOn", all = $("#favAll").checked; favClub = kc; favCatV = cc; favAllOn = all;
+      if (!kc && !cc){ toast("所属か国/カテゴリを選んでください", "warn"); break; }
+      const c = "x:" + [kc, cc].filter(Boolean).join("・");
+      const hit = a => (!kc || (a.club || "") === kc) && (!cc || (a.cat || "") === cc);
       let n = 0, rc = 0;
       (all ? Object.values(DB.races).filter(r => !r.sample) : [S]).forEach(r => { let m = 0; r.favs = r.favs || [];
         r.athletes.forEach(a => { if (!hit(a)) return; const b = String(a.bib), has = r.favs.includes(b);
           if (on && !has){ r.favs.push(b); m++; } if (!on && has){ r.favs = r.favs.filter(x => x !== b); m++; } });
         if (m){ n += m; rc++; } });
+      if (!n){ toast(`「${c.slice(2)}」に当てはまる選手で${on ? "★のない人" : "★の付いた人"}はいません`, "warn"); break; }
       save(); renderAll(); toast(`「${c.slice(2)}」の ${n} 名${rc > 1 ? `(${rc} レース)` : ""}の★を${on ? "付けました" : "外しました"}`); break; }
     case "offFile": $("#offIn").value = ""; $("#offIn").click(); break;
     case "offParse": { const rows = parseResultsText(offText || $("#offPaste").value); if (!rows.length){ toast("結果の行を読み取れませんでした","warn"); break; } offText = ""; setOfficial(rows, "貼り付け"); renderPane(); break; }
