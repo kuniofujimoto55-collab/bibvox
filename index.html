@@ -492,7 +492,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 12:17";
+const APP_VER = "2026-12-31 12:23";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1361,7 +1361,13 @@ function renderAna(){
     <div class="row" style="margin-top:8px"><button class="btn" id="offParse">貼り付けた結果を読み込む</button></div></details>
     <p class="note">紙のリザルトの写真やWebの結果は、Claudeに送ると読み取って、ここに読み込めるリンクにします。</p>`;
   const A = anaData();
-  if (!A){ const sx = renderSectors(() => true); return h + (sx || `<div class="empty">まだ公式結果がありません。</div>`); }
+  if (!A){
+    // official results loaded into another race with the same athletes: offer to bring them here
+    const myB = new Set(S.athletes.map(a => String(a.bib)));
+    const cand = withOff.filter(r => r !== S && r.official.rows.filter(x => myB.has(String(x.bib))).length >= Math.min(myB.size, r.official.rows.length) * 0.8 && (!S.date || !r.date || r.date === S.date));
+    if (cand.length) h += `<div class="lastwhy"><h3>このレースの公式結果</h3><p class="note">同じ選手の公式結果が別のレースに入っています。このレース(自分の計測 ${S.records.filter(r => r.bib).length} 件)に付けると、4kmなど自分の計測と合わせて分析できます。</p><div class="row">` +
+      cand.map(r => `<button class="btn primary" data-takeoff="${esc(r.id)}">「${esc(md(r.date) + r.name)}」の公式結果を付ける</button>`).join("") + `</div></div>`;
+    const sx = renderSectors(() => true); return h + (sx || `<div class="empty">まだ公式結果がありません。</div>`); }
   const {o, rows, fin, win, top5, clubRows, cmp} = A;
   const ds = o.rows.length - fin.length, w = fin[0];
   const nm = r => r.a ? esc(nmOf(r.a)) : `<span class="tag warn">未登録</span>`;
@@ -1375,7 +1381,8 @@ function renderAna(){
   // no checkpoint for this race: say why (and offer own timing kept in another race) near the top,
   // not below the long results table
   const noSec = !sectorData();
-  if (noSec) h += `<div class="lastwhy"><h3>最終チェックポイント→ゴール</h3>${lastSectorWhy()}</div>`;
+  // the last checkpoint to the finish comes first, right under the summary cards
+  h += noSec ? `<div class="lastwhy"><h3>最終チェックポイント→ゴール</h3>${lastSectorWhy()}</div>` : `<div class="lastwhy">${renderLastSector(() => true)}</div>`;
   const clubs = clubRows.map(c => c.club);
   h += `<div class="seg"><button data-af="all" aria-pressed="${anaFilter==="all"}">全員</button><button data-af="fav" aria-pressed="${anaFilter==="fav"}">★注目</button>
     <select id="anaClub" aria-label="所属で絞り込み"><option value="">所属で絞り込み</option>${clubs.map(c => `<option ${anaFilter==="c:"+c?"selected":""}>${esc(c)}</option>`).join("")}</select></div>`;
@@ -1388,7 +1395,6 @@ function renderAna(){
       <td class="n num">${r.el != null && r.rank !== 1 ? sg(r.pw) : ""}</td><td class="n num">${r.el != null ? sg(r.p5) : ""}</td>
       ${hasOwn ? `<td class="n num ${r.d != null && Math.abs(r.d) >= 1000 ? "warnc" : ""}">${r.d != null ? (r.d >= 0 ? "+" : "") + (r.d/1000).toFixed(1) + "秒" : "—"}</td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
   h += renderSectors(b => { const r = rows.find(x => x.bib === b), a = athleteOf(b); return anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(b) : (a?.club || "(所属なし)") === anaFilter.slice(2)); });
-  if (!noSec) h += renderLastSector(b => { const a = athleteOf(b); return anaFilter === "all" || (anaFilter === "fav" ? S.favs.includes(b) : (a?.club || "(所属なし)") === anaFilter.slice(2)); });
   h += `<h3>所属別</h3><div class="tbl"><table class="restbl anatbl clubtbl"><thead><tr><th>所属</th><th class="n">完走</th><th class="n">最上位</th><th class="n">10位以内</th><th class="n">30位以内</th><th class="n">中央値(優勝比)</th></tr></thead><tbody>` +
     clubRows.map(c => `<tr><td>${esc(c.club)}</td><td class="n num">${c.n}</td><td class="n num">${c.best}位</td><td class="n num">${c.top10 || ""}</td><td class="n num">${c.top30 || ""}</td><td class="n num">${sg(c.med)}</td></tr>`).join("") + `</tbody></table></div>`;
   if (hasOwn){
@@ -2508,6 +2514,7 @@ $("#pane").addEventListener("click", async e => {
     case "csvDl": { try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv()], {type:"text/csv"})); a.download = (S.name||"results").replace(/[\\/:*?"<>|]/g,"_") + ".csv"; document.body.appendChild(a); a.click(); a.remove(); toast("保存しました(保存できない表示ではコピーを使ってください)"); } catch(err){ toast("この表示では保存できません。コピーを使ってください","warn"); } break; }
     case "clrRec": if (armed === "clrRec"){ S.records = []; armed = null; save(); renderAll(); toast("記録を消去しました"); } else { armed = "clrRec"; renderPane(); disarmSoon(); } break;
   }
+  if (d.takeoff && DB.races[d.takeoff]?.official){ S.official = JSON.parse(JSON.stringify(DB.races[d.takeoff].official)); S.sample = false; save(); tab = "res"; resView = "ana"; renderAll(); toast("公式結果をこのレースに付けました"); return; }
   if (d.userec && DB.races[d.userec] && S.official){ const src = DB.races[d.userec]; src.official = JSON.parse(JSON.stringify(S.official)); src.sample = false; switchRace(src.id); tab = "res"; resView = "ana"; renderAll(); toast(`「${S.name}」の計測と公式結果を合わせました`); return; }
   if (d.race){ switchRace(d.race); toast(`「${S.name}」に切り替えました`); return; }
   if (d.delrace){
