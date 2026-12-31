@@ -492,7 +492,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 12:31";
+const APP_VER = "2026-12-31 12:42";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1351,6 +1351,96 @@ function renderLastSector(filter){
         <td class="n num">${before.get(b) ?? "—"}→${fin.get(b) ?? "—"} ${gain(b)}</td></tr>`; }).join("") + `</tbody></table></div>`;
   return h;
 }
+
+/* ---------- Excel: results with the race analysis ----------
+   One workbook per race (概要・リザルト・区間分析・最終CP→ゴール・所属別), or every race with official
+   results in one workbook. Times are real Excel times (format m:ss.0), percentages real percentages,
+   so the sheets can be sorted and calculated with. */
+const XL_T = "[m]:ss.0", XL_P = "+0.0%;-0.0%;0.0%";
+function xlSheet(head, rows, fmt){
+  const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
+  rows.forEach((r, i) => r.forEach((v, j) => { const f = fmt[j]; if (!f || typeof v !== "number") return;
+    const c = ws[XLSX.utils.encode_cell({r: i + 1, c: j})]; if (!c) return;
+    if (f === "t"){ c.v = v / 86400000; c.z = XL_T; } else if (f === "p"){ c.v = v / 100; c.z = XL_P; } }));
+  const w = v => [...String(v ?? "")].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);   // full-width counts double
+  ws["!cols"] = head.map((h, j) => ({wch: Math.min(40, Math.max(w(h) + 1, ...rows.slice(0, 300).map(r => (fmt[j] ? 9 : w(r[j])) + 2), 6))}));
+  ws["!freeze"] = {xSplit: 0, ySplit: 1};
+  return ws;
+}
+function raceSheets(){            // for the current race S
+  const A = anaData(), D = sectorData();
+  if (!A) return null;
+  const {rows, fin, win, top5, clubRows} = A;
+  const nm = r => r.a ? nmOf(r.a) : "", rom = r => r.a && r.a.ja && r.a.name && r.a.name !== r.a.ja ? r.a.name : "";
+  const out = [];
+  // 概要
+  const md = S.date || "";
+  const sum = [["大会・レース", S.name], ["日付", md], ["会場", S.venue || ""], ["優勝", `${nm(fin[0])}(${fin[0].a?.club || ""})`], ["優勝タイム", win], ["完走", fin.length], ["DNS・DNFなど", A.o.rows.length - fin.length],
+    ["トップ5平均", top5], ["30位", fin[29] ? fin[29].el : ""], ["途中計時", D ? D.labels.slice(0, -1).join("・") : "なし"], ["結果の出どころ", A.o.src || ""], ["作成", "BibVox " + new Date().toLocaleString("ja-JP")]];
+  const ws0 = XLSX.utils.aoa_to_sheet(sum); [4, 7, 8].forEach(i => { const c = ws0["B" + (i + 1)]; if (c && typeof c.v === "number"){ c.v = c.v / 86400000; c.z = XL_T; } }); ws0["!cols"] = [{wch: 16}, {wch: 50}];
+  out.push(["概要", ws0]);
+  // リザルト(+ checkpoints and the last sector)
+  const cpN = D ? D.labels.length - 1 : 0, k = D ? D.secs.length - 1 : -1;
+  const romOn = rows.some(r => rom(r));
+  const head = ["順位", "ビブ", "氏名", ...(romOn ? ["ローマ字"] : []), "所属", "タイム", "トップ差", "優勝比", "トップ5比"];
+  const fmt = romOn ? [, , , , , "t", "t", "p", "p"] : [, , , , "t", "t", "p", "p"];
+  for (let i = 0; i < cpN; i++){ head.push(`${D.labels[i]} 通過`, `${D.labels[i]} 順位`); fmt.push("t", null); }
+  if (D){ head.push(`最終区間 ${D.labels[k - 1]}→ゴール`, "最終区間 順位", "最終区間 トップ5比", "順位の上下"); fmt.push("t", null, "p", null); }
+  const hasOwn = rows.some(r => r.d != null); if (hasOwn){ head.push("自分の計測との差(秒)"); fmt.push(null); }
+  head.push("状態"); fmt.push(null);
+  const sorted = [...rows].sort((a, b) => (a.el == null) - (b.el == null) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || (a.el ?? 0) - (b.el ?? 0));
+  const body = sorted.map(r => { const b = r.bib, row = [r.el != null ? r.rank : "", isNaN(+b) ? b : +b, nm(r), ...(romOn ? [rom(r)] : []), r.a?.club || "", r.el ?? "", r.el != null ? r.gap : "", r.el != null ? r.pw : "", r.el != null ? r.p5 : ""];
+    for (let i = 0; i < cpN; i++){ row.push(D.T[i].get(b) ?? "", D.prank[i].get(b) ?? ""); }
+    if (D){ const v = D.secs[k].get(b), a = D.prank[k - 1].get(b), z = D.prank[k].get(b);
+      row.push(v ?? "", D.srank[k].get(b) ?? "", v != null && D.base[k] ? (v / D.base[k] - 1) * 100 : "", a != null && z != null ? (a > z ? "▲" + (a - z) : a < z ? "▼" + (z - a) : "±0") : ""); }
+    if (hasOwn) row.push(r.d != null ? Math.round(r.d / 100) / 10 : "");
+    row.push(r.el == null ? r.status : ""); return row; });
+  out.push(["リザルト", xlSheet(head, body, fmt)]);
+  if (D){
+    // 区間分析
+    const names = D.labels.map((l, i) => `${i ? D.labels[i - 1] : "スタート"}→${l}`);
+    const h2 = ["順位", "ビブ", "氏名", "所属"], f2 = [];
+    names.forEach(n => { h2.push(n, `${n} トップ5比`, `${n} 区間順位`); }); h2.push("通過順位の推移");
+    names.forEach((_, i) => { f2[4 + i * 3] = "t"; f2[5 + i * 3] = "p"; });
+    const bibs = [...D.bibs, ...D.sus];
+    const b2 = bibs.map(b => { const a = athleteOf(b), row = [D.finRank.get(b) ?? "", isNaN(+b) ? b : +b, a ? nmOf(a) : "", a?.club || ""];
+      D.secs.forEach((m, i) => { const v = m.get(b); row.push(v ?? "", v != null && D.base[i] ? (v / D.base[i] - 1) * 100 : "", D.srank[i].get(b) ?? ""); });
+      row.push(D.sus.includes(b) ? "要確認(スタート時刻のずれの可能性)" : D.prank.map(m => m.get(b) ?? "—").join("→")); return row; });
+    b2.push([], ["トップ5平均", "", "", "", ...D.base.flatMap(v => [v ?? "", "", ""])]);
+    out.push(["区間分析", xlSheet(h2, b2, f2)]);
+    // 最終CP→ゴール
+    const L = [...D.secs[k]].filter(([b]) => D.bibs.includes(b)).sort((x, y) => x[1] - y[1]), best = L.length ? L[0][1] : 0;
+    const b3 = L.map(([b, v]) => { const a = athleteOf(b), x = D.prank[k - 1].get(b), z = D.prank[k].get(b);
+      return [D.srank[k].get(b) ?? "", isNaN(+b) ? b : +b, a ? nmOf(a) : "", a?.club || "", v, v - best, D.base[k] ? (v / D.base[k] - 1) * 100 : "", x ?? "", z ?? "", x != null && z != null ? (x > z ? "▲" + (x - z) : x < z ? "▼" + (z - x) : "±0") : "", D.finRank.get(b) ?? ""]; });
+    out.push(["最終CP→ゴール", xlSheet(["区間順位", "ビブ", "氏名", "所属", `区間タイム(${D.labels[k - 1]}→ゴール)`, "最速との差", "トップ5比", `${D.labels[k - 1]} 通過順位`, "ゴール順位(分析内)", "順位の上下", "公式順位"], b3, [, , , , "t", "t", "p"])]);
+  }
+  // 所属別
+  out.push(["所属別", xlSheet(["所属", "完走", "最上位", "10位以内", "30位以内", "中央値(優勝比)"], clubRows.map(c => [c.club, c.n, c.best, c.top10, c.top30, c.med ?? ""]), [, , , , , "p"])]);
+  return out;
+}
+const xlName = (s, used) => { let n = String(s).replace(/[\[\]:*?\/\\]/g, "").slice(0, 31) || "Sheet"; let m = n, i = 2; while (used.has(m)) m = n.slice(0, 28) + "_" + i++; used.add(m); return m; };
+async function exportExcel(all){
+  toast("Excelを作っています…");
+  try { if (!window.XLSX) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"); }
+  catch(e){ toast("Excelの部品を読み込めませんでした。通信できる所でもう一度押してください", "warn"); return; }
+  const wb = XLSX.utils.book_new(), used = new Set(), keep = S;
+  const races = all ? Object.values(DB.races).filter(r => r.official && r.official.rows.length).sort((a, b) => ((a.date||"") + a.name).localeCompare((b.date||"") + b.name)) : [S];
+  const short = r => (r.date ? r.date.slice(5).replace("-", "") + " " : "") + r.name.replace(/\s*\d+km×\d+/, "").replace(/\s+/g, "");
+  try {
+    for (const r of races){ S = r; const sh = raceSheets(); if (!sh) continue;
+      sh.forEach(([n, ws]) => XLSX.utils.book_append_sheet(wb, ws, xlName(all ? `${short(r)} ${n}` : n, used))); }
+  } finally { S = keep; }
+  if (!wb.SheetNames.length){ toast("公式結果がないため作れません", "warn"); return; }
+  const base = all ? `${S.venue || "大会"}_リザルトと分析` : `${S.date ? S.date + "_" : ""}${S.name}_リザルトと分析`;
+  const fname = base.replace(/[\\/:*?"<>|]/g, "_") + ".xlsx";
+  const blob = new Blob([XLSX.write(wb, {bookType: "xlsx", type: "array"})], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  // phones: the share sheet (save to Files / Drive, LINE, mail); computers: a normal download
+  try { const f = new File([blob], fname, {type: blob.type});
+    if (matchMedia("(pointer:coarse)").matches && navigator.canShare && navigator.canShare({files: [f]})){ await navigator.share({files: [f], title: fname}); toast("Excelを書き出しました"); return; }
+  } catch(e){ if (e && e.name === "AbortError") return; }
+  try { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); toast(`「${fname}」を保存しました`); }
+  catch(e){ toast("この表示では保存できません", "warn"); }
+}
 function renderAna(){
   // every race that has official results, so another race's analysis is one tap away
   const withOff = Object.values(DB.races).filter(r => r.official && r.official.rows && r.official.rows.length).sort((a, b) => ((a.date||"") + a.name).localeCompare((b.date||"") + b.name));
@@ -1384,6 +1474,7 @@ function renderAna(){
   // no checkpoint for this race: say why (and offer own timing kept in another race) near the top,
   // not below the long results table
   const noSec = !sectorData();
+  h += `<div class="row"><button class="btn primary" id="xlRace">Excelで出力(リザルト+分析)</button>${withOff.length > 1 ? `<button class="btn" id="xlAll">全${withOff.length}レースを1つのExcelに</button>` : ""}</div>`;
   // the last checkpoint to the finish comes first, right under the summary cards
   h += noSec ? `<div class="lastwhy"><h3>最終チェックポイント→ゴール</h3>${lastSectorWhy()}</div>` : `<div class="lastwhy">${renderLastSector(() => true)}</div>`;
   const clubs = clubRows.map(c => c.club);
@@ -2499,6 +2590,8 @@ $("#pane").addEventListener("click", async e => {
     case "offFile": $("#offIn").value = ""; $("#offIn").click(); break;
     case "offParse": { const rows = parseResultsText(offText || $("#offPaste").value); if (!rows.length){ toast("結果の行を読み取れませんでした","warn"); break; } offText = ""; setOfficial(rows, "貼り付け"); renderPane(); break; }
     case "dayLink": await shareDayLink(); break;
+    case "xlRace": await exportExcel(false); break;
+    case "xlAll": await exportExcel(true); break;
     case "pasteRace": { let txt = "";
       try { txt = await navigator.clipboard.readText(); } catch(err){ tab = "set"; renderPane(); document.querySelector("#recIn")?.scrollIntoView({block:"center"}); toast("貼り付けが許可されませんでした。下の欄に貼り付けて「読み込む」を押してください","warn"); break; }
       await receiveText(txt); break; }
