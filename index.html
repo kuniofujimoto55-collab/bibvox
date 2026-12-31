@@ -493,7 +493,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 12:55";
+const APP_VER = "2026-12-31 13:09";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1388,41 +1388,43 @@ function raceSheets(){            // for the current race S
     ["トップ5平均", top5], ["30位", fin[29] ? fin[29].el : ""], ["途中計時", D ? D.labels.slice(0, -1).join("・") : "なし"], ["結果の出どころ", A.o.src || ""], ["作成", "BibVox " + new Date().toLocaleString("ja-JP")]];
   const ws0 = XLSX.utils.aoa_to_sheet(sum); [4, 7, 8].forEach(i => { const c = ws0["B" + (i + 1)]; if (c && typeof c.v === "number"){ c.v = c.v / 86400000; c.z = XL_T; } }); ws0["!cols"] = [{wch: 16}, {wch: 50}];
   out.push(["概要", ws0]);
-  // リザルト(+ checkpoints and the last sector)
+  // リザルト: official finish, each checkpoint once (pass time and place), then the sectors after the
+  // first checkpoint (time and sector place) and the places won or lost on the way in — no repeated columns
   const cpN = D ? D.labels.length - 1 : 0, k = D ? D.secs.length - 1 : -1;
+  const to = i => i === k ? "ゴール" : D.labels[i], from = i => i ? D.labels[i - 1] : "スタート";
   const romOn = rows.some(r => rom(r));
-  const head = ["順位", "ビブ", "氏名", ...(romOn ? ["ローマ字"] : []), "所属", "公式ゴールタイム", "トップ差", "優勝比", "トップ5比"];
-  const fmt = romOn ? [, , , , , "t", "t", "p", "p"] : [, , , , "t", "t", "p", "p"];
+  const head = ["順位", "ビブ", "氏名", ...(romOn ? ["ローマ字"] : []), "所属", "公式ゴール", "トップ差", "優勝比"];
+  const fmt = romOn ? [, , , , , "t", "t", "p"] : [, , , , "t", "t", "p"];
   for (let i = 0; i < cpN; i++){ head.push(`${D.labels[i]} 通過`, `${D.labels[i]} 順位`); fmt.push("t", null); }
-  if (D) D.secs.forEach((_, i) => { const n = `${i ? D.labels[i - 1] : "スタート"}→${i === k ? "ゴール" : D.labels[i]}`; head.push(n, `${n} 区間順位`); fmt.push("t", null); });
-  if (D){ head.push(`最終区間 ${D.labels[k - 1]}→ゴール`, "最終区間 順位", "最終区間 トップ5比", "順位の上下"); fmt.push("t", null, "p", null); }
+  for (let i = 1; i <= k; i++){ head.push(`${from(i)}→${to(i)}`, `${from(i)}→${to(i)} 区間順位`); fmt.push("t", null); }
+  if (D){ head.push(`順位の上下(${D.labels[k - 1]}→ゴール)`); fmt.push(null); }
   const hasOwn = rows.some(r => r.d != null); if (hasOwn){ head.push("自分の計測との差(秒)"); fmt.push(null); }
   head.push("状態"); fmt.push(null);
   const sorted = [...rows].sort((a, b) => (a.el == null) - (b.el == null) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || (a.el ?? 0) - (b.el ?? 0));
-  const body = sorted.map(r => { const b = r.bib, row = [r.el != null ? r.rank : "", isNaN(+b) ? b : +b, nm(r), ...(romOn ? [rom(r)] : []), r.a?.club || "", r.el ?? "", r.el != null ? r.gap : "", r.el != null ? r.pw : "", r.el != null ? r.p5 : ""];
-    for (let i = 0; i < cpN; i++){ row.push(D.T[i].get(b) ?? "", D.prank[i].get(b) ?? ""); }
-    if (D) D.secs.forEach((m, i) => row.push(m.get(b) ?? "", D.srank[i].get(b) ?? ""));
-    if (D){ const v = D.secs[k].get(b), a = D.prank[k - 1].get(b), z = D.prank[k].get(b);
-      row.push(v ?? "", D.srank[k].get(b) ?? "", v != null && D.base[k] ? (v / D.base[k] - 1) * 100 : "", a != null && z != null ? (a > z ? "▲" + (a - z) : a < z ? "▼" + (z - a) : "±0") : ""); }
+  const r1 = v => v == null || v === "" ? "" : Math.round(v / 100) * 100;     // to the tenth, like the official times
+  const body = sorted.map(r => { const b = r.bib, row = [r.el != null ? r.rank : "", isNaN(+b) ? b : +b, nm(r), ...(romOn ? [rom(r)] : []), r.a?.club || "", r.el ?? "", r.el != null ? r.gap : "", r.el != null ? r.pw : ""];
+    for (let i = 0; i < cpN; i++) row.push(r1(D.T[i].get(b)), D.prank[i].get(b) ?? "");
+    for (let i = 1; i <= k; i++) row.push(r1(D.secs[i].get(b)), D.srank[i].get(b) ?? "");
+    if (D){ const a = D.prank[k - 1].get(b), z = D.prank[k].get(b); row.push(a != null && z != null ? (a > z ? "▲" + (a - z) : a < z ? "▼" + (z - a) : "±0") : ""); }
     if (hasOwn) row.push(r.d != null ? Math.round(r.d / 100) / 10 : "");
     row.push(r.el == null ? r.status : ""); return row; });
   out.push(["リザルト", xlSheet(head, body, fmt)]);
   if (D){
     // 区間分析
-    const names = D.labels.map((l, i) => `${i ? D.labels[i - 1] : "スタート"}→${l}`);
+    const names = D.labels.map((l, i) => `${i ? D.labels[i - 1] : "スタート"}→${i === k ? "ゴール" : l}`);
     const h2 = ["順位", "ビブ", "氏名", "所属"], f2 = [];
     names.forEach(n => { h2.push(n, `${n} トップ5比`, `${n} 区間順位`); }); h2.push("通過順位の推移");
     names.forEach((_, i) => { f2[4 + i * 3] = "t"; f2[5 + i * 3] = "p"; });
     const bibs = [...D.bibs, ...D.sus];
     const b2 = bibs.map(b => { const a = athleteOf(b), row = [D.finRank.get(b) ?? "", isNaN(+b) ? b : +b, a ? nmOf(a) : "", a?.club || ""];
-      D.secs.forEach((m, i) => { const v = m.get(b); row.push(v ?? "", v != null && D.base[i] ? (v / D.base[i] - 1) * 100 : "", D.srank[i].get(b) ?? ""); });
+      D.secs.forEach((m, i) => { const v = m.get(b); row.push(v != null ? Math.round(v / 100) * 100 : "", v != null && D.base[i] ? (v / D.base[i] - 1) * 100 : "", D.srank[i].get(b) ?? ""); });
       row.push(D.sus.includes(b) ? "要確認(スタート時刻のずれの可能性)" : D.prank.map(m => m.get(b) ?? "—").join("→")); return row; });
     b2.push([], ["トップ5平均", "", "", "", ...D.base.flatMap(v => [v ?? "", "", ""])]);
     out.push(["区間分析", xlSheet(h2, b2, f2)]);
     // 最終CP→ゴール
     const L = [...D.secs[k]].filter(([b]) => D.bibs.includes(b)).sort((x, y) => x[1] - y[1]), best = L.length ? L[0][1] : 0;
     const b3 = L.map(([b, v]) => { const a = athleteOf(b), x = D.prank[k - 1].get(b), z = D.prank[k].get(b);
-      return [D.srank[k].get(b) ?? "", isNaN(+b) ? b : +b, a ? nmOf(a) : "", a?.club || "", v, v - best, D.base[k] ? (v / D.base[k] - 1) * 100 : "", x ?? "", z ?? "", x != null && z != null ? (x > z ? "▲" + (x - z) : x < z ? "▼" + (z - x) : "±0") : "", D.finRank.get(b) ?? ""]; });
+      return [D.srank[k].get(b) ?? "", isNaN(+b) ? b : +b, a ? nmOf(a) : "", a?.club || "", Math.round(v / 100) * 100, Math.round((v - best) / 100) * 100, D.base[k] ? (v / D.base[k] - 1) * 100 : "", x ?? "", z ?? "", x != null && z != null ? (x > z ? "▲" + (x - z) : x < z ? "▼" + (z - x) : "±0") : "", D.finRank.get(b) ?? ""]; });
     out.push(["最終CP→ゴール", xlSheet(["区間順位", "ビブ", "氏名", "所属", `区間タイム(${D.labels[k - 1]}→ゴール)`, "最速との差", "トップ5比", `${D.labels[k - 1]} 通過順位`, "ゴール順位(分析内)", "順位の上下", "公式順位"], b3, [, , , , "t", "t", "p"])]);
   }
   // 所属別
