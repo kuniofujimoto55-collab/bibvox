@@ -492,7 +492,7 @@ html,body,button,select,.keypad,.modes,.deck{touch-action:manipulation}
 (() => {
 "use strict";
 const $ = s => document.querySelector(s);
-const APP_VER = "2026-12-31 12:23";
+const APP_VER = "2026-12-31 12:31";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const KEY = "bibvox.v1";
 const pad = (n, w=2) => String(n).padStart(w, "0");
@@ -1263,7 +1263,10 @@ function sectorData(){
   const ownLab = c => c.i === lastSp && off && pointKm(c.i) == null && !lapsOn() ? "自分の計測地点" : pointLabel(c.i, c.L);
   const ownPts = cps.filter(c => !(off && isFinish(elAt(c)))).map(c => ({lab: ownLab(c), d: c.d ?? (c.L === 1 ? pointKm(c.i) : null), m: elAt(c), own: true}))
     .filter(p => !offPts.some(q => q.d != null && p.d != null && Math.abs(q.d - p.d) < 0.05));
-  const pts = [...ownPts, ...offPts].filter(p => p.m.size).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
+  // a checkpoint passed by only a few athletes (a bib entered twice at the point makes a "2nd lap")
+  // is not a real checkpoint: keep points timed for at least a fifth of the best-covered point
+  const allPts = [...ownPts, ...offPts].filter(p => p.m.size), maxN = Math.max(0, ...allPts.map(p => p.m.size));
+  const pts = allPts.filter(p => p.m.size >= Math.max(2, maxN * 0.2)).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
   let finish;
   if (off){ finish = new Map([...off].map(([b, r]) => [b, r.el])); }
   else if (pts.length){ finish = pts.pop().m; }
